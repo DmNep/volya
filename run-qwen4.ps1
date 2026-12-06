@@ -8,5 +8,7 @@ catch {
 }
 $env:VOLYA_BASE_URL = $base
 $env:PYTHONIOENCODING = "utf-8"
-$env:PYTHONPATH = $PSScriptRoot      # запуск из репозитория без установки
+# запуск из репозитория без установки; копия скрипта в другой папке берёт пакет из репозитория
+$repo = if (Test-Path "$PSScriptRoot\volya\__init__.py") { $PSScriptRoot } else { "C:\Users\term-17\projects\harness" }
+$env:PYTHONPATH = $repo
 python -m volya @args

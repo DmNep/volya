@@ -119,6 +119,13 @@ class FailureTests(Base):
         a.usage.update({"in": 1_000_000, "out": 100_000, "ctx": 5})
         self.assertIn("$4.500", a.meter())
 
+    def test_meter_hides_zero_cost(self):
+        a = self.anthropic_agent()
+        a.usage.update({"in": 100, "out": 10, "ctx": 5})
+        self.assertNotIn("$", a.meter())
+        a.price = (3.0, 15.0)
+        self.assertIn("$0.000", a.meter())          # цена задана, но сумма ещё мала: уже показываем
+
 
 if __name__ == "__main__":
     unittest.main()

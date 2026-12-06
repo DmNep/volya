@@ -23,8 +23,9 @@ class Agent:
     def meter(self):
         u = self.usage
         cost = (u["in"] * self.price[0] + u["out"] * self.price[1]) / 1e6
+        money = f" | ${cost:.3f}" if cost > 0 else ""      # нулевую сумму (локальная модель) не показываем
         return (f"\n[context {u['ctx']} tok | total in {u['in']} out {u['out']}"
-                f" | ${cost:.3f} | {int(time.time() - self.t0)}s]")
+                f"{money} | {int(time.time() - self.t0)}s]")
 
     def set_backend(self, backend, name, price):
         self.backend, self.backend_name, self.price = backend, name, price
