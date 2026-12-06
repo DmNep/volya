@@ -7,11 +7,14 @@
          python volya.py -p "почини падающий тест"
          python volya.py -c          # продолжить последнюю сессию
 Сессии: ~/.volya/sessions/*.json (сохраняются после каждого шага)
+Локальная модель (OpenAI-совместимый сервер, напр. Strata):
+         $env:VOLYA_BASE_URL="http://127.0.0.1:8094/v1"   (ключ не нужен)
 Env:     VOLYA_MODEL (по умолчанию claude-opus-5-5), VOLYA_PRICE="вход,выход" ($/1M токенов)
 """
 import json, os, subprocess, sys, time, glob, urllib.request, urllib.error
 
-MODEL = os.environ.get("VOLYA_MODEL", "claude-opus-5-5")
+BASE_URL = os.environ.get("VOLYA_BASE_URL", "").rstrip("/")  # задан -> OpenAI-протокол
+MODEL = os.environ.get("VOLYA_MODEL", "" if BASE_URL else "claude-opus-5-5")
 PRICE = [float(x) for x in os.environ.get("VOLYA_PRICE", "0,0").split(",")]
 MAX_OUT = 20000  # символов вывода команды, которые видит модель
 
@@ -41,7 +44,7 @@ usage = {"in": 0, "out": 0, "ctx": 0}
 t0 = time.time()
 
 
-def api(messages):
+def api_anthropic(messages):
     """Стриминг SSE: текст печатается по мере прихода, возвращает список блоков content."""
     body = json.dumps({"model": MODEL, "max_tokens": 8192, "stream": True,
                        "system": SYSTEM.format(cwd=os.getcwd()),
@@ -91,6 +94,92 @@ def api(messages):
     usage["in"] += inp; usage["out"] += out
     usage["ctx"] = inp + out
     return [blocks[i] for i in sorted(blocks)]
+
+
+def to_openai(messages):
+    out = [{"role": "system", "content": SYSTEM.format(cwd=os.getcwd())}]
+    for m in messages:
+        c = m["content"]
+        if isinstance(c, str):
+            out.append({"role": m["role"], "content": c})
+        elif m["role"] == "assistant":
+            msg = {"role": "assistant", "content": "".join(b["text"] for b in c if b["type"] == "text") or None}
+            calls = [{"id": b["id"], "type": "function",
+                      "function": {"name": b["name"], "arguments": json.dumps(b["input"], ensure_ascii=False)}}
+                     for b in c if b["type"] == "tool_use"]
+            if calls:
+                msg["tool_calls"] = calls
+            out.append(msg)
+        else:
+            for b in c:
+                out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": b["content"]})
+    return out
+
+
+def api_openai(messages):
+    """Стриминг OpenAI chat/completions; результат приводится к блокам формата Anthropic."""
+    body = {"model": MODEL, "max_tokens": 8192, "stream": True,
+            "stream_options": {"include_usage": True},
+            "messages": to_openai(messages),
+            "tools": [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                         "parameters": t["input_schema"]}} for t in TOOLS]}
+    hdr = {"content-type": "application/json"}
+    if os.environ.get("VOLYA_API_KEY"):
+        hdr["authorization"] = "Bearer " + os.environ["VOLYA_API_KEY"]
+    req = urllib.request.Request(BASE_URL + "/chat/completions", json.dumps(body).encode(), hdr)
+    try:
+        r = urllib.request.urlopen(req, timeout=1800)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"API {e.code}: {e.read().decode(errors='replace')}")
+    except urllib.error.URLError as e:
+        sys.exit(f"Сервер {BASE_URL} недоступен: {e.reason}")
+    text, calls, inp, out, thinking = "", {}, 0, 0, False
+    with r:
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:") or line[5:].strip() == "[DONE]":
+                continue
+            ev = json.loads(line[5:])
+            if ev.get("usage"):
+                inp, out = ev["usage"]["prompt_tokens"], ev["usage"]["completion_tokens"]
+            for ch in ev.get("choices", []):
+                d = ch.get("delta", {})
+                if d.get("reasoning_content"):  # размышления показываем приглушённо
+                    print(("" if thinking else "[2m") + d["reasoning_content"], end="", flush=True)
+                    thinking = True
+                if d.get("content"):
+                    if thinking:
+                        print("[0m"); thinking = False
+                    text += d["content"]
+                    print(d["content"], end="", flush=True)
+                for tc in d.get("tool_calls") or []:
+                    c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
+                    c["id"] = tc.get("id") or c["id"]
+                    f = tc.get("function", {})
+                    c["name"] = f.get("name") or c["name"]
+                    c["args"] += f.get("arguments") or ""
+    if thinking:
+        print("[0m")
+    elif text:
+        print()
+    if not inp:  # сервер не прислал usage -> грубая оценка
+        inp = len(json.dumps(body["messages"], ensure_ascii=False)) // 3
+        out = (len(text) + sum(len(c["args"]) for c in calls.values())) // 3
+    usage["in"] += inp; usage["out"] += out
+    usage["ctx"] = inp + out
+    blocks = [{"type": "text", "text": text}] if text else []
+    for i in sorted(calls):
+        c = calls[i]
+        try:
+            args = json.loads(c["args"] or "{}")
+        except ValueError:
+            args = {}
+        blocks.append({"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"], "input": args})
+    return blocks
+
+
+def api(messages):
+    return api_openai(messages) if BASE_URL else api_anthropic(messages)
 
 
 def meter():
@@ -169,8 +258,15 @@ def turn(messages):
 
 
 def main():
-    if "ANTHROPIC_API_KEY" not in os.environ:
+    if not BASE_URL and "ANTHROPIC_API_KEY" not in os.environ:
         sys.exit("Задайте ANTHROPIC_API_KEY")
+    global MODEL
+    if BASE_URL and not MODEL:  # берём первую загруженную модель сервера
+        try:
+            MODEL = json.load(urllib.request.urlopen(BASE_URL + "/models", timeout=10))["data"][0]["id"]
+        except Exception as e:
+            sys.exit(f"Сервер {BASE_URL} недоступен: {e}")
+    print(f"[{MODEL} @ {BASE_URL or 'api.anthropic.com'}]")
     args = sys.argv[1:]
     messages = []
     if "-c" in args:
