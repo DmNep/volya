@@ -19,7 +19,7 @@
 Нужен Python 3.11+ и Windows PowerShell.
 
 ```powershell
-pip install volya
+pipx install volya                    # или: pip install volya
 $env:ANTHROPIC_API_KEY = "sk-ant-..."
 volya                                # интерактивно
 volya -p "почини падающий тест"      # одна задача
@@ -84,7 +84,7 @@ temperature = 0.2
 
 ## Конфигурация
 
-`~/.volya/config.toml` — именованные бэкенды и алиасы, пример в [config.example.toml](config.example.toml). Приоритет: аргументы CLI, окружение, config.toml.
+`~/.volya/config.toml` — именованные бэкенды и алиасы, пример в [config.example.toml](https://github.com/DmNep/volya/blob/master/config.example.toml). Приоритет: аргументы CLI, окружение, config.toml.
 
 | Переменная | Назначение |
 | --- | --- |
@@ -95,17 +95,19 @@ temperature = 0.2
 | `VOLYA_PRICE` | `вход,выход` в $ за 1M токенов для счётчика стоимости |
 | `VOLYA_HOME` | каталог состояния вместо `~/.volya` |
 
+Подробнее: [конфигурация](https://github.com/DmNep/volya/blob/master/docs/config.md), [профили](https://github.com/DmNep/volya/blob/master/docs/profiles.md), [сессии и откат](https://github.com/DmNep/volya/blob/master/docs/sessions.md), [эвалы](https://github.com/DmNep/volya/blob/master/docs/evals.md).
+
 ## Безопасность
 
 **Песочницы и подтверждений нет.** Команды выполняются с вашими правами: файлы, сеть, учётные данные, переменные окружения. Для недоверенного кода используйте Windows Sandbox или виртуальную машину. Содержимое репозиториев, с которыми работает агент, считайте недоверенным вводом.
 
 ## Чего нет специально
 
-MCP, плагинов, набора из множества инструментов, подтверждений. Это сознательно. Автосжатие и откат хода есть, но по умолчанию выключены. План развития — [docs/SDD.md](docs/SDD.md).
+MCP, плагинов, набора из множества инструментов, подтверждений. Это сознательно. Автосжатие и откат хода есть, но по умолчанию выключены. План развития — [docs/SDD.md](https://github.com/DmNep/volya/blob/master/docs/SDD.md).
 
 ## Лицензия
 
-[MIT](LICENSE)
+[MIT](https://github.com/DmNep/volya/blob/master/LICENSE)
 
 ---
 

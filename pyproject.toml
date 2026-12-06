@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "volya"
-version = "0.4.0"
+version = "0.5.0"
 description = "Volya: a minimal, unrestricted coding agent for Windows. One PowerShell tool, no guardrails, stdlib only."
 readme = "README.md"
 license = "MIT"
@@ -17,6 +17,10 @@ classifiers = [
   "Environment :: Console",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Software Development",
 ]
 
