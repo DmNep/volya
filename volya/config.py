@@ -27,6 +27,7 @@ class BackendSpec:
     api_key: str = ""
     api_key_env: str = ""
     price: tuple = (0.0, 0.0)      # $ за 1M токенов: вход, выход
+    context: int = 0               # окно модели в токенах (0 - узнать у сервера или не показывать)
 
 
 @dataclass
@@ -35,6 +36,8 @@ class Config:
     backends: dict = field(default_factory=dict)
     aliases: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
+    undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
+    autocompact: float = 0.0       # доля окна, при которой модель просят сделать reset
 
 
 def _price(value, fallback=(0.0, 0.0)):
@@ -74,7 +77,7 @@ def load(path: Path | None = None) -> Config:
         cfg.backends[name] = BackendSpec(
             name=name, kind=kind, model=spec.get("model", ""), base_url=spec.get("base_url", ""),
             api_key=spec.get("api_key", ""), api_key_env=spec.get("api_key_env", ""),
-            price=_price(spec.get("price"), env_price))
+            price=_price(spec.get("price"), env_price), context=int(spec.get("context", 0) or 0))
     # встроенные бэкенды, если не переопределены
     cfg.backends.setdefault("anthropic", BackendSpec(
         "anthropic", "anthropic", model=os.environ.get("VOLYA_MODEL") or DEFAULT_ANTHROPIC_MODEL,
@@ -83,13 +86,22 @@ def load(path: Path | None = None) -> Config:
     if env_url:
         cfg.backends["local"] = BackendSpec(
             "local", "openai", model=os.environ.get("VOLYA_MODEL", ""), base_url=env_url,
-            api_key=os.environ.get("VOLYA_API_KEY", ""), price=env_price)
+            api_key=os.environ.get("VOLYA_API_KEY", ""), price=env_price,
+            context=int(os.environ.get("VOLYA_CONTEXT", 0) or 0))
         cfg.default = "local"
     else:
         cfg.default = data.get("default") or "anthropic"
     if cfg.default not in cfg.backends:
         cfg.warnings.append(f"default = {cfg.default!r}: такого backend нет, беру anthropic")
         cfg.default = "anthropic"
+    cfg.undo = bool(data.get("undo", False))
+    try:
+        cfg.autocompact = float(data.get("autocompact", 0) or 0)
+    except (TypeError, ValueError):
+        cfg.warnings.append("autocompact: нужно число от 0 до 1")
+    if not 0 <= cfg.autocompact < 1:
+        cfg.warnings.append("autocompact должен быть в диапазоне от 0 до 1 (например 0.8), выключаю")
+        cfg.autocompact = 0.0
     aliases = data.get("alias") or {}
     cfg.aliases = {str(k).lower(): str(v) for k, v in aliases.items()}
     return cfg

@@ -1,10 +1,13 @@
 # Скопируйте в ~/.volya/config.toml (C:\Users\<вы>\.volya\config.toml) и поправьте.
 default = "strata"
+# undo = true                    # откат хода (/undo): снимок папки перед каждым ходом
+# autocompact = 0.8              # просить модель сделать reset при заполнении окна на 80%
 
 [backend.strata]                 # локальная модель через любой OpenAI-совместимый сервер
 kind = "openai"
 base_url = "http://127.0.0.1:8094/v1"
 # model = "..."                  # по умолчанию берётся первая загруженная на сервере
+# context = 32768                # окно в токенах, если сервер его не сообщает или врёт
 
 [backend.sonnet]
 kind = "anthropic"

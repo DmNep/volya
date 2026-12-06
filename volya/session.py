@@ -1,38 +1,167 @@
-"""Хранение сессий. В 0.3 формат станет JSONL; пока целый JSON-файл на сессию."""
+"""Сессии: журнал событий в JSONL, только дозапись (переживает kill -9).
+
+Строки журнала:
+  {"t": "meta", "cwd": ..., "backend": ..., "model": ..., "created": ...}   последняя побеждает
+  {"t": "msg", "m": {...}}        сообщение истории
+  {"t": "truncate", "n": N}       оставить первые N сообщений (откат, reset, clear)
+  {"t": "usage", "in": .., "out": .., "ctx": ..}   последняя побеждает
+Состояние = воспроизведение журнала. Оборванная последняя строка игнорируется.
+"""
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
 from . import config
+
+_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 def sessions_dir() -> Path:
     return config.home() / "sessions"
 
 
+def clean_name(name):
+    """Имя файла сессии: без символов, запрещённых в Windows."""
+    name = _BAD.sub("_", name.strip()).strip(". ")
+    return name[:80]
+
+
+def replay(lines):
+    """Строки журнала -> (сообщения, usage, meta)."""
+    messages, usage, meta = [], {}, {}
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue                            # оборванная запись после падения
+        t = ev.get("t")
+        if t == "msg":
+            messages.append(ev["m"])
+        elif t == "truncate":
+            del messages[ev["n"]:]
+        elif t == "usage":
+            usage = {k: ev[k] for k in ("in", "out", "ctx") if k in ev}
+        elif t == "meta":
+            meta = {k: v for k, v in ev.items() if k != "t"}
+    return messages, usage, meta
+
+
+def _read_lines(path):
+    return path.read_text(encoding="utf-8", errors="replace").splitlines()
+
+
 class Session:
-    def __init__(self, path: Path | None = None):
-        self.path = path or sessions_dir() / (time.strftime("%Y%m%d-%H%M%S") + ".json")
+    def __init__(self, name=None):
+        self.name = clean_name(name) if name else time.strftime("%Y%m%d-%H%M%S")
+        if not self.name:
+            self.name = time.strftime("%Y%m%d-%H%M%S")
+        self.path = sessions_dir() / (self.name + ".jsonl")
+        self._persisted = []        # сообщения, уже лежащие в журнале (сравниваем по идентичности)
+        self._usage = None
+        self._meta = None
 
-    @property
-    def name(self):
-        return self.path.stem
+    def exists(self):
+        return self.path.exists()
 
-    def save(self, messages, usage, meta=None):
+    # --- запись -----------------------------------------------------------
+    def sync(self, messages, usage, meta=None):
+        """Дописывает в журнал то, что изменилось с прошлого раза."""
+        events = []
+        new_meta = {**(self._meta or {}), "cwd": os.getcwd(), **(meta or {})}
+        if self._meta is None or any(self._meta.get(k) != v for k, v in new_meta.items() if k != "created"):
+            new_meta["created"] = (self._meta or {}).get("created") or time.strftime("%Y-%m-%d %H:%M:%S")
+            events.append({"t": "meta", **new_meta})
+            self._meta = new_meta
+        p = 0
+        while p < len(self._persisted) and p < len(messages) and self._persisted[p] is messages[p]:
+            p += 1
+        if p < len(self._persisted):
+            events.append({"t": "truncate", "n": p})
+            del self._persisted[p:]
+        for m in messages[p:]:
+            events.append({"t": "msg", "m": m})
+            self._persisted.append(m)
+        if usage != self._usage:
+            events.append({"t": "usage", **usage})
+            self._usage = dict(usage)
+        if not events:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"cwd": os.getcwd(), "usage": usage, "messages": messages, **(meta or {})}
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, self.path)
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
+            f.flush()
 
+    # --- чтение -----------------------------------------------------------
     def load(self):
-        data = json.loads(self.path.read_text(encoding="utf-8"))
-        return data["messages"], data.get("usage", {})
+        """-> (сообщения, usage, meta). Запоминает состояние журнала для последующей дозаписи."""
+        messages, usage, meta = replay(_read_lines(self.path))
+        self._persisted = list(messages)
+        self._usage = dict(usage)
+        self._meta = dict(meta) if meta else None
+        return messages, usage, meta
+
+    def info(self):
+        """Краткая сводка для списка сессий."""
+        messages, usage, meta = replay(_read_lines(self.path))
+        preview = ""
+        for m in messages:
+            if m["role"] == "user" and isinstance(m["content"], str) and not m["content"].startswith("Summary of prior"):
+                preview = m["content"].strip().replace("\n", " ")[:60]
+                break
+        return {"name": self.name, "mtime": self.path.stat().st_mtime, "messages": len(messages),
+                "model": meta.get("model", ""), "backend": meta.get("backend", ""),
+                "cwd": meta.get("cwd", ""), "preview": preview, "ctx": usage.get("ctx", 0)}
+
+    def fork(self, new_name=None):
+        """Новая сессия с копией текущего состояния (журнал родителя не трогается)."""
+        child = Session(new_name)
+        if child.exists():
+            raise FileExistsError(f"сессия {child.name} уже есть")
+        messages, usage, meta = self.load() if self.exists() else ([], {}, {})
+        meta = {k: v for k, v in meta.items() if k in ("backend", "model")}
+        meta["forked_from"] = self.name
+        child.sync(list(messages), usage, meta)
+        return child
+
+    # --- поиск ------------------------------------------------------------
+    @classmethod
+    def named(cls, name):
+        s = cls(name)
+        return s
+
+    @classmethod
+    def all(cls):
+        """Все сессии, новые первыми."""
+        files = sorted(sessions_dir().glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+        out = []
+        for f in files:
+            s = cls(f.stem)
+            s.path = f
+            out.append(s)
+        return out
 
     @classmethod
     def last(cls):
-        files = sorted(sessions_dir().glob("*.json"))
-        return cls(files[-1]) if files else None
+        found = cls.all()
+        return found[0] if found else None
+
+    @classmethod
+    def migrate_legacy(cls):
+        """Сессии версий 0.0.1-0.2 (целый JSON) -> журнал JSONL. Старые файлы остаются на месте."""
+        for f in sessions_dir().glob("*.json"):
+            target = f.with_suffix(".jsonl")
+            if target.exists():
+                continue
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                s = cls(f.stem)
+                s.sync(data["messages"], data.get("usage", {}),
+                       {"backend": data.get("backend", ""), "model": data.get("model", ""),
+                        "cwd": data.get("cwd", "")})
+                os.utime(s.path, (f.stat().st_atime, f.stat().st_mtime))
+            except (OSError, ValueError, KeyError):
+                continue

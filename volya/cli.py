@@ -11,6 +11,7 @@ from .commands import Quit
 from .lineedit import Reader, read_message
 from .loop import Agent
 from .session import Session
+from .shadow import Shadow
 from .ui import Console
 
 
@@ -28,7 +29,13 @@ class App:
 
     def banner(self):
         a = self.agent
-        self.console.line(f"[{a.backend_name}: {a.backend.describe()}]")
+        flags = []
+        if a.shadow is not None:
+            flags.append("undo")
+        if a.autocompact:
+            flags.append(f"autocompact {int(a.autocompact * 100)}%")
+        extra = " | " + ", ".join(flags) if flags else ""
+        self.console.line(f"[{a.backend_name}: {a.backend.describe()} | сессия {a.session.name}{extra}]")
 
     def set_model(self, arg):
         a, c = self.agent, self.console
@@ -61,10 +68,52 @@ def build_agent(cfg, name, model_override, console, session):
     return Agent(backend, console, session, spec.price, name)
 
 
+def pick_session(args, console):
+    """Какая сессия открывается при запуске -> (Session, код ошибки или None)."""
+    if args.fork:
+        src = Session.named(args.fork[0])
+        if not src.exists():
+            console.line(f"нет сессии {src.name!r} (список: volya --list)")
+            return None, 2
+        try:
+            return src.fork(args.fork[1] if len(args.fork) > 1 else None), None
+        except FileExistsError as e:
+            console.line(f"[ошибка] {e}")
+            return None, 2
+    if args.session:
+        return Session.named(args.session), None
+    if args.cont:
+        last = Session.last()
+        if last is None:
+            console.line("нет сохранённых сессий")
+            return None, 2
+        return last, None
+    return Session(), None
+
+
+def print_sessions(console):
+    from .commands import _age
+    sessions = Session.all()
+    if not sessions:
+        console.line("сохранённых сессий нет")
+    for s in sessions:
+        try:
+            i = s.info()
+        except OSError:
+            continue
+        console.line(f"{i['name']:<20} {i['messages']:>4} сообщ.  {_age(i['mtime']):<14} {i['model'][:24]:<24} {i['preview']}")
+
+
 def parse(argv):
     p = argparse.ArgumentParser(prog="volya", description="Volya: минимальный агент без запретов для Windows.")
     p.add_argument("-p", "--prompt", nargs="+", metavar="ЗАДАЧА", help="выполнить одну задачу и выйти")
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="продолжить последнюю сессию")
+    p.add_argument("-s", "--session", metavar="ИМЯ", help="продолжить сессию с этим именем или создать её")
+    p.add_argument("--list", action="store_true", help="показать сохранённые сессии и выйти")
+    p.add_argument("--fork", nargs="+", metavar="ИМЯ", help="скопировать сессию ИСТОЧНИК [НОВОЕ_ИМЯ] и работать в копии")
+    p.add_argument("--undo", action="store_true", help="включить откат хода (/undo): снимок папки перед каждым ходом")
+    p.add_argument("--autocompact", type=float, metavar="ДОЛЯ",
+                   help="при заполнении окна на эту долю (0.8) просить модель сделать reset")
     p.add_argument("-b", "--backend", help="имя бэкенда из config.toml")
     p.add_argument("-m", "--model", help="id модели")
     p.add_argument("--version", action="version", version=f"volya {__version__}")
@@ -72,10 +121,9 @@ def parse(argv):
 
 
 def main(argv=None):
-    if not sys.stdout.isatty():
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    if not sys.stdin.isatty():
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    for stream in (sys.stdout, sys.stdin):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = parse(sys.argv[1:] if argv is None else argv)
     console = Console()
     cfg = config.load()
@@ -83,17 +131,30 @@ def main(argv=None):
     if name not in cfg.backends:
         console.line(f"нет бэкенда {name!r}; есть: {', '.join(sorted(cfg.backends))}")
         return 2
-    session = Session.last() if args.cont else None
-    if args.cont and session is None:
-        console.line("нет сохранённых сессий")
-        return 2
     try:
-        agent = build_agent(cfg, name, args.model, console, session or Session())
+        Session.migrate_legacy()
+    except OSError:
+        pass
+    if args.list:
+        print_sessions(console)
+        return 0
+    session, code = pick_session(args, console)
+    if code:
+        return code
+    try:
+        agent = build_agent(cfg, name, args.model, console, session)
     except BackendError as e:
         console.line(f"[ошибка] {e}")
         return 1
-    if session:
-        messages, usage = session.load()
+    agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
+    if args.undo or cfg.undo:
+        reason = Shadow.unsuitable(os.getcwd())
+        if reason:
+            console.line(f"[откат не включён: {reason}]")
+        else:
+            agent.shadow = Shadow()
+    if session.exists():
+        messages, usage, _ = session.load()
         agent.restore(messages, usage)
         console.line(f"[продолжаю {session.name}: {len(messages)} сообщений]")
     app = App(cfg, agent, console)

@@ -14,10 +14,15 @@ def make(spec):
     """BackendSpec -> готовый бэкенд (ключи берутся из spec или из окружения)."""
     if spec.kind == "anthropic":
         key = spec.api_key or os.environ.get(spec.api_key_env or "ANTHROPIC_API_KEY", "")
-        return AnthropicBackend(spec.model, key, spec.base_url or "https://api.anthropic.com")
+        be = AnthropicBackend(spec.model, key, spec.base_url or "https://api.anthropic.com")
+        be.context = spec.context or be.context
+        return be
     if spec.kind == "openai":
         if not spec.base_url:
             raise BackendError(f"backend {spec.name}: не задан base_url")
         key = spec.api_key or (os.environ.get(spec.api_key_env, "") if spec.api_key_env else "")
-        return OpenAIBackend(spec.base_url, spec.model, key)
+        be = OpenAIBackend(spec.base_url, spec.model, key)
+        be.context_override = spec.context
+        be.context = spec.context
+        return be
     raise BackendError(f"backend {spec.name}: неизвестный kind {spec.kind!r}")

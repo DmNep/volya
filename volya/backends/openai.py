@@ -41,6 +41,8 @@ class OpenAIBackend:
         self.api_key = api_key
         self.max_tokens = max_tokens
         self.timeout = timeout
+        self.context = 0               # окно модели в токенах, 0 - неизвестно
+        self.context_override = 0      # задано пользователем: побеждает значение сервера
 
     def describe(self):
         return f"{self.model or '?'} @ {self.base_url}"
@@ -49,15 +51,29 @@ class OpenAIBackend:
         return {"authorization": "Bearer " + self.api_key} if self.api_key else {}
 
     def prepare(self):
-        """Если модель не задана, берём первую загруженную на сервере."""
-        if self.model:
+        """Если модель не задана, берём первую загруженную на сервере; заодно узнаём окно контекста."""
+        if self.model and self.context:
             return
         req = urllib.request.Request(self.base_url + "/models", headers=self._headers())
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
-                self.model = json.load(r)["data"][0]["id"]
-        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError) as e:
+                data = json.load(r)["data"]
+            entry = next((d for d in data if d.get("id") == self.model), None) if self.model else data[0]
+            if entry is None:
+                entry = data[0] if not self.model else {}
+            if not self.model:
+                self.model = entry["id"]
+        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as e:
+            if self.model:
+                return                      # окно просто не узнаем
             raise BackendError(f"сервер {self.base_url} недоступен или не вернул модели: {e}") from None
+        if not self.context_override:
+            meta = entry.get("meta") or {}
+            for value in (entry.get("context_length"), entry.get("max_model_len"),
+                          entry.get("max_context_length"), meta.get("n_ctx")):
+                if isinstance(value, int) and value > 0:
+                    self.context = value
+                    break
 
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()

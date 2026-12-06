@@ -71,7 +71,7 @@ class FakeServer:
 
             def do_GET(self):
                 if self.path.endswith("/models"):
-                    body = json.dumps({"data": [{"id": m} for m in outer.models]}).encode()
+                    body = json.dumps({"data": [m if isinstance(m, dict) else {"id": m} for m in outer.models]}).encode()
                     self.send_response(200)
                     self.send_header("content-type", "application/json")
                     self.end_headers()

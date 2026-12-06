@@ -38,7 +38,7 @@ class LoopTests(Base):
         self.srv.replies.append(fs.anthropic_text("ok", tin=11, tout=3))
         a = self.anthropic_agent()
         a.ask("hi")
-        messages, usage = a.session.load()
+        messages, usage, meta = a.session.load()
         self.assertEqual(messages[0]["content"], "hi")
         self.assertEqual((usage["in"], usage["out"]), (11, 3))
 

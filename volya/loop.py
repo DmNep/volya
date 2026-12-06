@@ -6,6 +6,12 @@ import time
 
 from . import prompt, tools
 from .backends import BackendError, ContextOverflow
+from .session import Session
+from .shadow import ShadowError
+
+COMPACT_PROMPT = ("Context is getting full. Call the `reset` tool now with a summary of everything worth keeping: "
+                  "the task, decisions made, current state of the work, file paths, and what remains to do.")
+INTERRUPTED = "[interrupted: volya stopped before this command finished]"
 
 
 class Agent:
@@ -20,30 +26,104 @@ class Agent:
         self.t0 = time.time()
         self.retry_delays = (1, 2, 4, 8)      # пауза перед каждым повтором временной ошибки
         self.sleep = time.sleep
+        self.shadow = None                    # Shadow при включённом откате (--undo)
+        self.autocompact = 0.0                # доля окна, после которой модель просят сделать reset (0 - выключено)
+        self._compact_asked = False
 
     # --- состояние -------------------------------------------------------
     def meter(self):
         u = self.usage
         cost = (u["in"] * self.price[0] + u["out"] * self.price[1]) / 1e6
         money = f" | ${cost:.3f}" if cost > 0 else ""      # нулевую сумму (локальная модель) не показываем
-        return (f"\n[context {u['ctx']} tok | total in {u['in']} out {u['out']}"
+        mx = self.context_max
+        ctx = f"{u['ctx']}/{mx} tok {u['ctx'] * 100 // mx}%" if mx else f"{u['ctx']} tok"
+        return (f"\n[context {ctx} | total in {u['in']} out {u['out']}"
                 f"{money} | {int(time.time() - self.t0)}s]")
+
+    @property
+    def context_max(self):
+        return int(getattr(self.backend, "context", 0) or 0)
+
+    def context_ratio(self):
+        mx = self.context_max
+        return self.usage["ctx"] / mx if mx else 0.0
 
     def set_backend(self, backend, name, price):
         self.backend, self.backend_name, self.price = backend, name, price
 
     def restore(self, messages, usage):
+        """Принять историю из журнала. Команда, прерванная падением программы, закрывается результатом."""
         self.messages = messages
         self.usage.update(usage)
+        last = messages[-1] if messages else None
+        if last and last["role"] == "assistant" and isinstance(last["content"], list):
+            calls = [b for b in last["content"] if b.get("type") == "tool_use"]
+            if calls:
+                messages.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": b["id"], "content": INTERRUPTED} for b in calls]})
+                self.save()
 
     def clear(self):
         self.messages = []
         self.usage["ctx"] = 0
+        self._compact_asked = False
         self.save()
 
     def save(self):
-        self.session.save(self.messages, self.usage,
+        self.session.sync(self.messages, self.usage,
                           {"backend": self.backend_name, "model": getattr(self.backend, "model", "")})
+
+    # --- сессии -----------------------------------------------------------
+    def _reset_state(self):
+        self.messages = []
+        self.usage.update({"in": 0, "out": 0, "ctx": 0})
+        self._compact_asked = False
+        self.t0 = time.time()
+        if self.shadow is not None:
+            self.shadow.stack.clear()
+
+    def open_session(self, session):
+        """Переключиться на существующую сессию. -> meta журнала."""
+        self.save()
+        messages, usage, meta = session.load()
+        self._reset_state()
+        self.session = session
+        self.restore(messages, usage)
+        return meta
+
+    def new_session(self, name=None):
+        session = Session(name)
+        if session.exists():
+            raise FileExistsError(f"сессия {session.name} уже есть")
+        self.save()
+        self._reset_state()
+        self.session = session
+        self.save()
+
+    def fork_session(self, name=None):
+        """Копия текущего состояния в новую сессию, дальше работаем в копии."""
+        child = Session(name)
+        if child.exists():
+            raise FileExistsError(f"сессия {child.name} уже есть")
+        self.save()
+        child.sync(self.messages, dict(self.usage),
+                   {"backend": self.backend_name, "model": getattr(self.backend, "model", ""),
+                    "forked_from": self.session.name})
+        self.session = child
+        return child
+
+    # --- откат хода -------------------------------------------------------
+    def undo_turn(self):
+        """Вернуть файлы и историю к состоянию до последнего хода. -> (текст запроса, создано, изменено)."""
+        if self.shadow is None:
+            raise ShadowError("откат выключен: запустите volya с флагом --undo")
+        n, created, changed = self.shadow.restore_last()
+        text = ""
+        if n < len(self.messages) and isinstance(self.messages[n]["content"], str):
+            text = self.messages[n]["content"]
+        del self.messages[n:]
+        self.save()
+        return text, created, changed
 
     def repair(self):
         """После прерывания: убрать хвост, где tool_use остался без результата."""
@@ -58,7 +138,14 @@ class Agent:
     # --- ход -------------------------------------------------------------
     def ask(self, text):
         """Один запрос пользователя. Возвращает False, если ход закончился ошибкой или прерыванием."""
+        if self.shadow is not None:
+            try:
+                self.shadow.snapshot(len(self.messages))
+            except ShadowError as e:
+                self.console.line(f"[откат выключен: {e}]")
+                self.shadow = None
         self.messages.append({"role": "user", "content": text})
+        self.save()                       # запрос попадает в журнал сразу, до обращения к модели
         try:
             self._turn()
             return True
@@ -74,6 +161,11 @@ class Agent:
         self.repair()
         self.save()
         return False
+
+    def _hint_if_full(self):
+        """Ход закончился ответом, а окно почти заполнено: подсказываем пользователю про /compact."""
+        if self.autocompact and self.context_ratio() >= self.autocompact:
+            self.console.line(f"[контекст {int(self.context_ratio() * 100)}%: /compact освободит место]")
 
     def _stream(self):
         """Один вызов модели с повторами при временных ошибках (сеть, 429, 5xx, обрыв потока)."""
@@ -126,6 +218,7 @@ class Agent:
                 self.save()
                 return
             self.messages.append({"role": "assistant", "content": reply.blocks})
+            self.save()                   # вызов команды записан до её запуска: переживёт падение посреди работы
             calls = [b for b in reply.blocks if b["type"] == "tool_use"]
             results, reset_to = [], None
             try:
@@ -142,9 +235,16 @@ class Agent:
                 self.save()
                 raise
             if not results:
+                self._hint_if_full()
                 self.save()
                 return
+            if reset_to is None and self.autocompact and results and not self._compact_asked \
+                    and self.context_ratio() >= self.autocompact:
+                self._compact_asked = True
+                results[-1]["content"] += (f"\n[volya: context is {int(self.context_ratio() * 100)}% full. "
+                                           "Call `reset` now with a summary of everything worth keeping.]")
             if reset_to is not None:
+                self._compact_asked = False
                 self.messages = [{"role": "user", "content": "Summary of prior work:\n" + reset_to
                                   + "\n\nContinue the task."}]
             else:

@@ -1,6 +1,7 @@
 """Anthropic Messages API со стримингом."""
 from __future__ import annotations
 
+import copy
 import time
 
 from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
@@ -15,6 +16,8 @@ class AnthropicBackend:
         self.base_url = base_url.rstrip("/")
         self.max_tokens = max_tokens
         self.timeout = timeout
+        self.context = 200000          # окно по умолчанию; точное значение задаётся в config.toml (context = ...)
+        self.cache = True              # cache_control на системный промпт и последнее сообщение
 
     def describe(self):
         return f"{self.model} @ {self.base_url}"
@@ -23,10 +26,29 @@ class AnthropicBackend:
         if not self.api_key:
             raise BackendError("не задан ANTHROPIC_API_KEY")
 
+    @staticmethod
+    def _with_cache_mark(messages):
+        """Копия истории, где последний блок последнего сообщения помечен для кэша (сама история не меняется)."""
+        if not messages:
+            return messages
+        out = list(messages)
+        last = copy.deepcopy(out[-1])
+        content = last["content"]
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        if content:
+            content[-1]["cache_control"] = {"type": "ephemeral"}
+        last["content"] = content
+        out[-1] = last
+        return out
+
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()
         body = {"model": self.model, "max_tokens": self.max_tokens, "stream": True,
                 "system": system, "tools": tools, "messages": messages}
+        if self.cache:
+            body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+            body["messages"] = self._with_cache_mark(messages)
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
         blocks, jbuf = {}, {}
         tokens_in = tokens_out = 0

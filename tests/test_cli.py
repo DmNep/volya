@@ -1,0 +1,214 @@
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+from volya import cli, commands, config
+from volya.cli import App
+from volya.session import Session
+
+from . import fakeserver as fs
+from .helpers import Base
+
+
+class CliBase(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["VOLYA_BASE_URL"] = self.srv.url + "/v1"
+
+    def main(self, *argv, stdin=None):
+        buf = io.StringIO()
+        ctx = mock.patch("sys.stdin", io.StringIO(stdin)) if stdin is not None else mock.patch("sys.stdin", sys.stdin)
+        with redirect_stdout(buf), ctx:
+            code = cli.main(list(argv))
+        return code, buf.getvalue()
+
+
+import sys  # noqa: E402
+
+
+class SessionFlagsTests(CliBase):
+    def test_named_session_created_and_continued(self):
+        self.srv.replies += [fs.openai_text("первый ответ"), fs.openai_text("второй ответ")]
+        code, out = self.main("-s", "проект", "-p", "привет")
+        self.assertEqual(code, 0)
+        self.assertIn("сессия проект", out)
+        self.assertEqual(len(Session("проект").load()[0]), 2)
+        code, out = self.main("-s", "проект", "-p", "ещё вопрос")
+        self.assertIn("продолжаю проект: 2 сообщений", out)
+        msgs = Session("проект").load()[0]
+        self.assertEqual([m["role"] for m in msgs], ["user", "assistant", "user", "assistant"])
+        sent = self.srv.requests[1][1]["messages"]                 # вторая отправка содержит прошлый разговор
+        self.assertEqual(sent[1]["content"], "привет")
+
+    def test_list(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        self.main("-s", "первая", "-p", "вопрос про погоду")
+        code, out = self.main("--list")
+        self.assertEqual(code, 0)
+        self.assertIn("первая", out)
+        self.assertIn("вопрос про погоду", out)
+        self.assertEqual(len(self.srv.requests), 1)               # --list не ходит к модели
+
+    def test_list_empty(self):
+        self.assertIn("сохранённых сессий нет", self.main("--list")[1])
+
+    def test_continue_last(self):
+        self.srv.replies += [fs.openai_text("a"), fs.openai_text("b")]
+        self.main("-s", "одна", "-p", "x")
+        code, out = self.main("-c", "-p", "y")
+        self.assertIn("продолжаю одна", out)
+
+    def test_continue_without_sessions(self):
+        code, out = self.main("-c", "-p", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("нет сохранённых сессий", out)
+
+    def test_fork_flag(self):
+        self.srv.replies += [fs.openai_text("исходный ответ"), fs.openai_text("ответ в копии")]
+        self.main("-s", "исходная", "-p", "вопрос")
+        code, out = self.main("--fork", "исходная", "копия", "-p", "продолжение")
+        self.assertEqual(code, 0)
+        self.assertIn("сессия копия", out)
+        self.assertEqual(len(Session("копия").load()[0]), 4)
+        self.assertEqual(len(Session("исходная").load()[0]), 2)
+
+    def test_fork_unknown_source(self):
+        code, out = self.main("--fork", "нет-такой", "-p", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("нет сессии", out)
+
+    def test_fork_to_existing_name(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        self.main("-s", "а", "-p", "x")
+        self.main("-s", "б", "-p", "y") if False else Session("б").sync([], {}, {})
+        code, out = self.main("--fork", "а", "б", "-p", "z")
+        self.assertEqual(code, 2)
+
+    def test_legacy_sessions_are_migrated_on_start(self):
+        import json
+        d = config.home() / "sessions"
+        d.mkdir(parents=True)
+        (d / "старая.json").write_text(json.dumps({"messages": [{"role": "user", "content": "из 0.2"}],
+                                                   "usage": {"in": 1, "out": 1, "ctx": 1}}), encoding="utf-8")
+        code, out = self.main("--list")
+        self.assertIn("старая", out)
+        self.assertIn("из 0.2", out)
+
+
+class FlagsTests(CliBase):
+    def test_autocompact_and_undo_shown_in_banner(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        code, out = self.main("--undo", "--autocompact", "0.8", "-p", "x")
+        self.assertEqual(code, 0)
+        self.assertIn("undo", out.splitlines()[0])
+        self.assertIn("autocompact 80%", out.splitlines()[0])
+
+    def test_defaults_come_from_config(self):
+        (config.home() / "config.toml").write_text("undo = true\nautocompact = 0.6\n", encoding="utf-8")
+        self.srv.replies.append(fs.openai_text("ок"))
+        code, out = self.main("-p", "x")
+        self.assertIn("autocompact 60%", out.splitlines()[0])
+        self.assertIn("undo", out.splitlines()[0])
+
+    def test_cli_overrides_config_autocompact(self):
+        (config.home() / "config.toml").write_text("autocompact = 0.6\n", encoding="utf-8")
+        self.srv.replies.append(fs.openai_text("ок"))
+        code, out = self.main("--autocompact", "0", "-p", "x")
+        self.assertNotIn("autocompact", out.splitlines()[0])
+
+    def test_undo_refused_in_drive_root(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        old = os.getcwd()
+        os.chdir(os.path.splitdrive(old)[0] + "\\")
+        self.addCleanup(os.chdir, old)
+        code, out = self.main("--undo", "-p", "x")
+        self.assertEqual(code, 0)
+        self.assertIn("откат не включён", out)
+
+
+class InteractiveSessionCommandsTests(CliBase):
+    def test_slash_commands_over_stdin(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        code, out = self.main(stdin="привет\n/session\n/new рабочая\n/session\n/q\n")
+        self.assertEqual(code, 0)
+        self.assertIn("новая сессия рабочая", out)
+        self.assertIn("сообщ.", out)
+
+    def test_banner_names_the_session(self):
+        code, out = self.main("-s", "моя", stdin="/q\n")
+        self.assertIn("сессия моя", out.splitlines()[0])
+
+
+class SessionCommandTests(Base):
+    def app(self):
+        return App(config.load(), self.openai_agent(), self.console)
+
+    def make(self, name, *texts):
+        s = Session(name)
+        s.sync([{"role": "user", "content": t} for t in texts], {"in": 0, "out": 0, "ctx": 0},
+               {"backend": "local", "model": "m"})
+        return s
+
+    def test_list_marks_current_and_switch_by_number_and_name(self):
+        import time
+        self.make("альфа", "про альфу")
+        time.sleep(0.05)
+        self.make("бета", "про бету", "ещё")
+        app = self.app()
+        commands.dispatch(app, "/session")
+        out = self.out.getvalue()
+        self.assertIn("бета", out)
+        self.assertIn("альфа", out)
+        self.assertLess(out.index("бета"), out.index("альфа"))            # новые первыми
+        commands.dispatch(app, "/session 1")
+        self.assertEqual(app.agent.session.name, "бета")
+        self.assertEqual(len(app.agent.messages), 2)
+        commands.dispatch(app, "/session альфа")
+        self.assertEqual(app.agent.session.name, "альфа")
+        self.assertEqual(len(app.agent.messages), 1)
+
+    def test_switch_unknown(self):
+        app = self.app()
+        commands.dispatch(app, "/session нет")
+        self.assertIn("нет сессии", self.out.getvalue())
+        commands.dispatch(app, "/session 7")
+        self.assertEqual(self.out.getvalue().count("нет сессии"), 2)
+
+    def test_switch_warns_about_other_folder(self):
+        s = Session("чужая")
+        s.sync([{"role": "user", "content": "x"}], {"in": 0, "out": 0, "ctx": 0}, {"cwd": "D:\\где-то\\ещё"})
+        app = self.app()
+        commands.dispatch(app, "/session чужая")
+        self.assertIn("создана в папке D:\\где-то\\ещё", self.out.getvalue())
+
+    def test_new_and_fork_commands(self):
+        app = self.app()
+        app.agent.messages.append({"role": "user", "content": "до"})
+        app.agent.save()
+        original = app.agent.session.name
+        commands.dispatch(app, "/fork копия")
+        self.assertEqual(app.agent.session.name, "копия")
+        self.assertEqual(len(app.agent.messages), 1)
+        commands.dispatch(app, "/fork копия")
+        self.assertIn("уже есть", self.out.getvalue())
+        commands.dispatch(app, "/new чистая")
+        self.assertEqual((app.agent.session.name, app.agent.messages), ("чистая", []))
+        commands.dispatch(app, "/new чистая")
+        self.assertEqual(self.out.getvalue().count("уже есть"), 2)
+        commands.dispatch(app, "/session " + original)
+        self.assertEqual(len(app.agent.messages), 1)
+
+    def test_session_command_prefix_and_ambiguity(self):
+        self.assertEqual(commands.resolve("ses", {})[0], "session")
+        self.assertEqual(commands.resolve("sk", {})[0], "skills")
+        self.assertEqual(commands.resolve("u", {})[0], "undo")
+        self.assertEqual(commands.resolve("co", {})[0], "compact")
+        self.assertIn("/clear", commands.resolve("c", {})[2])
+        self.assertEqual(commands.resolve("n", {})[0], "new")
+        self.assertIn("/session", commands.resolve("s", {})[2])
+
+
+if __name__ == "__main__":
+    unittest.main()

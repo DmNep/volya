@@ -24,7 +24,7 @@ class AnthropicTests(Base):
         path, body, headers = self.srv.requests[0]
         self.assertEqual(path, "/v1/messages")
         self.assertTrue(body["stream"])
-        self.assertEqual(body["system"], "sys")
+        self.assertEqual(body["system"][0]["text"], "sys")
         self.assertEqual({k.lower(): v for k, v in headers.items()}.get("x-api-key"), "secret")
 
     def test_tool_use_assembled_from_json_pieces(self):
