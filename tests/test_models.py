@@ -150,7 +150,7 @@ class TraceTests(Base):
         self.assertEqual((ev[1]["tokens_in"], ev[1]["tokens_out"], ev[1]["estimated"]), (10, 5, False))
 
     def test_unwritable_trace_does_not_break_the_turn(self):
-        Path(self.tmp.name, "trace").write_text("файл вместо папки")
+        Path(self.tmp.name, "trace").write_text("файл вместо папки", encoding="utf-8")
         a = self.openai_agent()
         self.srv.replies.append(fs.openai_text("ok"))
         self.assertTrue(a.ask("x"))

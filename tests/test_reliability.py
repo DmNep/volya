@@ -121,7 +121,7 @@ class OffloadTests(Base):
         self.assertFalse((Path(self.tmp.name) / "out").exists())
 
     def test_unwritable_dir_falls_back_to_plain_truncation(self):
-        Path(self.tmp.name, "out").write_text("файл вместо папки")       # mkdir упадёт
+        Path(self.tmp.name, "out").write_text("файл вместо папки", encoding="utf-8")       # mkdir упадёт
         out = tools.limit_output("x" * 50000)
         self.assertIn("truncated", out)
         self.assertNotIn("saved to", out)

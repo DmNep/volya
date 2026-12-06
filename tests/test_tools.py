@@ -1,4 +1,5 @@
 import sys
+import os
 import unittest
 
 from volya import tools, winproc
@@ -43,7 +44,7 @@ class PowerShellTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             out = winproc.run_powershell("(Get-Location).Path", cwd=d)
-            self.assertIn(d.replace("/", "\\").lower(), out.lower())
+            self.assertIn(os.path.realpath(d).lower(), out.lower())   # на CI TEMP задан коротким именем RUNNER~1
 
     def test_stdin_closed(self):
         out = winproc.run_powershell("[Console]::In.ReadLine() -eq $null", timeout=10)
