@@ -1,0 +1,95 @@
+"""Конфигурация: ~/.volya/config.toml + переменные окружения.
+
+Приоритет: аргументы CLI -> окружение -> config.toml -> значения по умолчанию.
+Каталог состояния можно переопределить переменной VOLYA_HOME (нужно тестам).
+"""
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+ANTHROPIC_URL = "https://api.anthropic.com"
+
+
+def home() -> Path:
+    return Path(os.environ.get("VOLYA_HOME") or Path.home() / ".volya")
+
+
+@dataclass
+class BackendSpec:
+    name: str
+    kind: str                      # "anthropic" | "openai"
+    model: str = ""
+    base_url: str = ""
+    api_key: str = ""
+    api_key_env: str = ""
+    price: tuple = (0.0, 0.0)      # $ за 1M токенов: вход, выход
+
+
+@dataclass
+class Config:
+    default: str = "anthropic"
+    backends: dict = field(default_factory=dict)
+    aliases: dict = field(default_factory=dict)
+    warnings: list = field(default_factory=list)
+
+
+def _price(value, fallback=(0.0, 0.0)):
+    try:
+        a, b = value
+        return float(a), float(b)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _env_price():
+    raw = os.environ.get("VOLYA_PRICE", "")
+    if not raw:
+        return (0.0, 0.0)
+    try:
+        a, b = raw.split(",")
+        return float(a), float(b)
+    except ValueError:
+        return (0.0, 0.0)
+
+
+def load(path: Path | None = None) -> Config:
+    cfg = Config()
+    path = path or home() / "config.toml"
+    data = {}
+    if path.exists():
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            cfg.warnings.append(f"config.toml не прочитан: {e}")
+    env_price = _env_price()
+    for name, spec in (data.get("backend") or {}).items():
+        kind = spec.get("kind", "")
+        if kind not in ("anthropic", "openai"):
+            cfg.warnings.append(f"backend.{name}: неизвестный kind {kind!r} (нужен anthropic или openai)")
+            continue
+        cfg.backends[name] = BackendSpec(
+            name=name, kind=kind, model=spec.get("model", ""), base_url=spec.get("base_url", ""),
+            api_key=spec.get("api_key", ""), api_key_env=spec.get("api_key_env", ""),
+            price=_price(spec.get("price"), env_price))
+    # встроенные бэкенды, если не переопределены
+    cfg.backends.setdefault("anthropic", BackendSpec(
+        "anthropic", "anthropic", model=os.environ.get("VOLYA_MODEL") or DEFAULT_ANTHROPIC_MODEL,
+        base_url=ANTHROPIC_URL, api_key_env="ANTHROPIC_API_KEY", price=env_price))
+    env_url = os.environ.get("VOLYA_BASE_URL", "").rstrip("/")
+    if env_url:
+        cfg.backends["local"] = BackendSpec(
+            "local", "openai", model=os.environ.get("VOLYA_MODEL", ""), base_url=env_url,
+            api_key=os.environ.get("VOLYA_API_KEY", ""), price=env_price)
+        cfg.default = "local"
+    else:
+        cfg.default = data.get("default") or "anthropic"
+    if cfg.default not in cfg.backends:
+        cfg.warnings.append(f"default = {cfg.default!r}: такого backend нет, беру anthropic")
+        cfg.default = "anthropic"
+    aliases = data.get("alias") or {}
+    cfg.aliases = {str(k).lower(): str(v) for k, v in aliases.items()}
+    return cfg

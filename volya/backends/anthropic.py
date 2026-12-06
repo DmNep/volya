@@ -1,0 +1,68 @@
+"""Anthropic Messages API со стримингом."""
+from __future__ import annotations
+
+import time
+
+from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events
+
+
+class AnthropicBackend:
+    kind = "anthropic"
+
+    def __init__(self, model, api_key, base_url="https://api.anthropic.com", max_tokens=8192, timeout=600):
+        self.model = model
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+
+    def describe(self):
+        return f"{self.model} @ {self.base_url}"
+
+    def prepare(self):
+        if not self.api_key:
+            raise BackendError("не задан ANTHROPIC_API_KEY")
+
+    def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
+        t0 = time.time()
+        body = {"model": self.model, "max_tokens": self.max_tokens, "stream": True,
+                "system": system, "tools": tools, "messages": messages}
+        headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        blocks, jbuf = {}, {}
+        tokens_in = tokens_out = 0
+        stop = ""
+        with open_stream(self.base_url + "/v1/messages", headers, body, self.timeout) as resp:
+            for ev in sse_events(resp):
+                t = ev.get("type")
+                if t == "message_start":
+                    u = ev["message"].get("usage", {})
+                    tokens_in = (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                                 + u.get("cache_creation_input_tokens", 0))
+                elif t == "content_block_start":
+                    b = dict(ev["content_block"])
+                    if b["type"] == "text":
+                        b["text"] = ""
+                    blocks[ev["index"]] = b
+                    jbuf[ev["index"]] = ""
+                elif t == "content_block_delta":
+                    d, i = ev["delta"], ev["index"]
+                    if d["type"] == "text_delta":
+                        blocks[i]["text"] += d["text"]
+                        on_text(d["text"])
+                    elif d["type"] == "input_json_delta":
+                        jbuf[i] += d["partial_json"]
+                    elif d["type"] == "thinking_delta":
+                        on_thinking(d.get("thinking", ""))
+                elif t == "content_block_stop":
+                    i = ev["index"]
+                    if i in blocks and blocks[i]["type"] == "tool_use":
+                        blocks[i]["input"] = parse_args(jbuf[i])
+                elif t == "message_delta":
+                    tokens_out = ev.get("usage", {}).get("output_tokens", tokens_out)
+                    stop = ev.get("delta", {}).get("stop_reason") or stop
+                elif t == "error":
+                    err = ev.get("error", {})
+                    raise BackendError(f"{err.get('type', 'error')}: {err.get('message', err)}",
+                                       retryable=err.get("type") in ("overloaded_error", "api_error"))
+        out = [blocks[i] for i in sorted(blocks) if blocks[i]["type"] in ("text", "tool_use")]
+        return Reply(out, tokens_in, tokens_out, stop, time.time() - t0)

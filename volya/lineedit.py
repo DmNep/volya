@@ -1,0 +1,535 @@
+"""Строчный редактор ввода для консоли Windows.
+
+Shift+Enter (а также Ctrl+J, Alt+Enter) вставляет новую строку, Enter отправляет.
+Вставка из буфера целиком попадает в сообщение: если сразу после Enter в очереди ввода
+есть другие нажатия, это вставка, и Enter считается переводом строки.
+
+Логика (Buffer, apply_key, render) не зависит от ОС и покрыта тестами; ctypes-часть
+(ConsoleReader) читает события консоли через ReadConsoleInputW, где у нажатия есть состояние Shift.
+Если stdin не консоль (конвейер, -p) или система не Windows, работает обычный input().
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unicodedata
+from dataclasses import dataclass
+from math import ceil
+from pathlib import Path
+
+PROMPT = "> "
+CONT = "· "
+
+# результаты apply_key
+SUBMIT, EOF, HINT = "submit", "eof", "hint"
+
+# коды клавиш и флаги состояния
+VK_BACK, VK_TAB, VK_RETURN, VK_ESCAPE = 0x08, 0x09, 0x0D, 0x1B
+VK_END, VK_HOME, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_DELETE = 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E
+SHIFT, LCTRL, RCTRL, LALT, RALT = 0x10, 0x08, 0x04, 0x02, 0x01
+CTRL, ALT = LCTRL | RCTRL, LALT | RALT
+
+
+def cell_width(s):
+    w = 0
+    for ch in s:
+        if unicodedata.combining(ch):
+            continue
+        w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return w
+
+
+# --- буфер ---------------------------------------------------------------
+
+class Buffer:
+    def __init__(self, text=""):
+        self.text = text
+        self.pos = len(text)
+
+    def set(self, text):
+        self.text, self.pos = text, len(text)
+
+    def insert(self, s):
+        self.text = self.text[:self.pos] + s + self.text[self.pos:]
+        self.pos += len(s)
+
+    def backspace(self):
+        if self.pos:
+            self.text = self.text[:self.pos - 1] + self.text[self.pos:]
+            self.pos -= 1
+
+    def delete(self):
+        self.text = self.text[:self.pos] + self.text[self.pos + 1:]
+
+    def line_start(self):
+        return self.text.rfind("\n", 0, self.pos) + 1
+
+    def line_end(self):
+        e = self.text.find("\n", self.pos)
+        return len(self.text) if e < 0 else e
+
+    def home(self):
+        self.pos = self.line_start()
+
+    def end(self):
+        self.pos = self.line_end()
+
+    def left(self):
+        self.pos = max(0, self.pos - 1)
+
+    def right(self):
+        self.pos = min(len(self.text), self.pos + 1)
+
+    def up(self):
+        start = self.line_start()
+        if start == 0:
+            return False
+        col = self.pos - start
+        prev_start = self.text.rfind("\n", 0, start - 1) + 1
+        self.pos = prev_start + min(col, start - 1 - prev_start)
+        return True
+
+    def down(self):
+        e = self.text.find("\n", self.pos)
+        if e < 0:
+            return False
+        col = self.pos - self.line_start()
+        nxt = e + 1
+        nxt_end = self.text.find("\n", nxt)
+        nxt_end = len(self.text) if nxt_end < 0 else nxt_end
+        self.pos = nxt + min(col, nxt_end - nxt)
+        return True
+
+    def _word_left_index(self):
+        i = self.pos
+        while i > 0 and self.text[i - 1].isspace():
+            i -= 1
+        while i > 0 and not self.text[i - 1].isspace():
+            i -= 1
+        return i
+
+    def word_left(self):
+        self.pos = self._word_left_index()
+
+    def word_right(self):
+        i, n = self.pos, len(self.text)
+        while i < n and self.text[i].isspace():
+            i += 1
+        while i < n and not self.text[i].isspace():
+            i += 1
+        self.pos = i
+
+    def kill_word_back(self):
+        i = self._word_left_index()
+        self.text = self.text[:i] + self.text[self.pos:]
+        self.pos = i
+
+    def kill_to_line_start(self):
+        i = self.line_start()
+        if i == self.pos and i > 0:     # уже в начале строки: убрать перевод строки перед ней
+            i -= 1
+        self.text = self.text[:i] + self.text[self.pos:]
+        self.pos = i
+
+    def kill_to_line_end(self):
+        e = self.line_end()
+        if e == self.pos and e < len(self.text):
+            e += 1
+        self.text = self.text[:self.pos] + self.text[e:]
+
+
+# --- история ---------------------------------------------------------------
+
+class History:
+    LIMIT = 1000
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        self.items = []
+        self.idx = None
+        self.draft = ""
+        if self.path and self.path.exists():
+            for line in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    self.items.append(json.loads(line))
+                except ValueError:
+                    continue
+
+    def add(self, text):
+        self.idx = None
+        if not text.strip() or (self.items and self.items[-1] == text):
+            return
+        self.items.append(text)
+        self.items = self.items[-self.LIMIT:]
+        if self.path:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text("\n".join(json.dumps(i, ensure_ascii=False) for i in self.items) + "\n",
+                                     encoding="utf-8")
+            except OSError:
+                pass
+
+    def prev(self, current):
+        if not self.items:
+            return None
+        if self.idx is None:
+            self.draft, self.idx = current, len(self.items)
+        if self.idx == 0:
+            return None
+        self.idx -= 1
+        return self.items[self.idx]
+
+    def next(self):
+        if self.idx is None:
+            return None
+        self.idx += 1
+        if self.idx >= len(self.items):
+            self.idx = None
+            return self.draft
+        return self.items[self.idx]
+
+
+# --- клавиши -------------------------------------------------------------
+
+@dataclass
+class Key:
+    vk: int = 0
+    ch: str = ""
+    state: int = 0
+
+
+class Editor:
+    def __init__(self, history=None, completer=None):
+        self.buf = Buffer()
+        self.history = history or History()
+        self.completer = completer          # (префикс без «/») -> список имён
+        self.hint = []                      # кандидаты для подсказки при Tab
+
+
+def _printable(ch):
+    return len(ch) > 0 and ch >= " " and ch != "\x7f"
+
+
+def apply_key(ed, key, paste=False):
+    """Применяет нажатие к редактору. Возвращает SUBMIT, EOF, HINT или None."""
+    b, vk, ch = ed.buf, key.vk, key.ch
+    ctrl = bool(key.state & CTRL) and not (key.state & RALT and key.state & LCTRL)   # AltGr - не Ctrl
+    shift, alt = bool(key.state & SHIFT), bool(key.state & ALT)
+
+    if vk == VK_RETURN or ch in ("\r", "\n"):
+        if paste or shift or alt or ctrl or ch == "\n":
+            b.insert("\n")
+            return None
+        return SUBMIT
+    if vk == VK_BACK:
+        b.kill_word_back() if ctrl else b.backspace()
+        return None
+    if vk == VK_DELETE:
+        b.delete()
+        return None
+    if vk == VK_LEFT:
+        b.word_left() if ctrl else b.left()
+        return None
+    if vk == VK_RIGHT:
+        b.word_right() if ctrl else b.right()
+        return None
+    if vk == VK_HOME:
+        b.home()
+        return None
+    if vk == VK_END:
+        b.end()
+        return None
+    if vk == VK_UP:
+        if not b.up():
+            old = ed.history.prev(b.text)
+            if old is not None:
+                b.set(old)
+        return None
+    if vk == VK_DOWN:
+        if not b.down():
+            new = ed.history.next()
+            if new is not None:
+                b.set(new)
+        return None
+    if vk == VK_TAB or ch == "\t":
+        if paste:
+            b.insert("    ")
+            return None
+        return _complete(ed)
+    if vk == VK_ESCAPE:
+        return None
+    if _printable(ch):
+        b.insert(ch)
+        return None
+    # управляющие символы Ctrl+буква
+    if ch == "\x03":                                    # Ctrl+C
+        if b.text:
+            b.set("")
+            return None
+        return EOF
+    if ch == "\x04":                                    # Ctrl+D
+        if not b.text:
+            return EOF
+        b.delete()
+    elif ch == "\x01":
+        b.home()
+    elif ch == "\x05":
+        b.end()
+    elif ch == "\x0b":
+        b.kill_to_line_end()
+    elif ch == "\x15":
+        b.kill_to_line_start()
+    elif ch in ("\x17", "\x7f"):
+        b.kill_word_back()
+    return None
+
+
+def _complete(ed):
+    b = ed.buf
+    before = b.text[:b.pos]
+    if not (ed.completer and before.startswith("/") and " " not in before and "\n" not in before):
+        b.insert("    ")
+        return None
+    names = ed.completer(before[1:])
+    if not names:
+        return None
+    if len(names) == 1:
+        b.text = "/" + names[0] + " " + b.text[b.pos:]
+        b.pos = len(names[0]) + 2
+        return None
+    common = os.path.commonprefix(names)
+    if len(common) > len(before) - 1:
+        b.text = "/" + common + b.text[b.pos:]
+        b.pos = len(common) + 1
+        return None
+    ed.hint = names
+    return HINT
+
+
+# --- отрисовка -----------------------------------------------------------
+
+def render(text, pos, cols, prev_row=0, prompt=PROMPT):
+    """Строка ANSI-последовательностей для перерисовки блока ввода.
+
+    prev_row - строка блока (от его верха), на которой стоит курсор терминала сейчас.
+    Возвращает (последовательность, новая строка курсора, всего строк блока).
+    """
+    cols = max(cols, 4)
+    lines = text.split("\n")
+    prefixes = [prompt if i == 0 else CONT for i in range(len(lines))]
+    out = []
+    if prev_row:
+        out.append(f"\x1b[{prev_row}A")
+    out.append("\r\x1b[J")
+    rows = []
+    for i, line in enumerate(lines):
+        shown = line.replace("\t", "    ")
+        out.append(prefixes[i] + shown)
+        rows.append(max(1, ceil(cell_width(prefixes[i] + shown) / cols)))
+        if i < len(lines) - 1:
+            out.append("\r\n")
+    total = sum(rows)
+    end_row = total - 1
+    # положение курсора
+    before = text[:pos].split("\n")
+    li = len(before) - 1
+    wp = cell_width(prefixes[li] + before[-1].replace("\t", "    "))
+    row_in, col = divmod(wp, cols)
+    if col == 0 and wp > 0 and len(before[-1]) == len(lines[li]):
+        row_in, col = wp // cols - 1, cols - 1      # курсор после ровно заполненной строки
+    target = sum(rows[:li]) + row_in
+    if end_row > target:
+        out.append(f"\x1b[{end_row - target}A")
+    elif target > end_row:
+        out.append(f"\x1b[{target - end_row}B")
+    out.append(f"\x1b[{col + 1}G")
+    return "".join(out), target, total
+
+
+# --- консоль Windows -----------------------------------------------------
+
+class ConsoleReader:
+    """Чтение событий консоли через ReadConsoleInputW."""
+
+    KEY_EVENT = 0x0001
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes as w
+        self.ct = ctypes
+        k = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class KEY(ctypes.Structure):
+            _fields_ = [("bKeyDown", w.BOOL), ("wRepeatCount", w.WORD), ("wVirtualKeyCode", w.WORD),
+                        ("wVirtualScanCode", w.WORD), ("uChar", w.WCHAR), ("dwControlKeyState", w.DWORD)]
+
+        class EVENT(ctypes.Union):
+            _fields_ = [("Key", KEY), ("pad", ctypes.c_char * 16)]
+
+        class RECORD(ctypes.Structure):
+            _fields_ = [("EventType", w.WORD), ("Event", EVENT)]
+
+        self.KEY, self.RECORD = KEY, RECORD
+        k.GetStdHandle.restype = w.HANDLE
+        k.GetConsoleMode.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
+        k.SetConsoleMode.argtypes = [w.HANDLE, w.DWORD]
+        self.hin, self.hout = k.GetStdHandle(-10), k.GetStdHandle(-11)
+        k.ReadConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
+        k.PeekConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
+        k.WriteConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
+        self._saved = None
+        self._queue = []
+
+    @classmethod
+    def available(cls):
+        if os.name != "nt" or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+        try:
+            r = cls()
+            mode = r.ct.c_ulong()
+            return bool(r.k32.GetConsoleMode(r.hin, r.ct.byref(mode))) and \
+                bool(r.k32.GetConsoleMode(r.hout, r.ct.byref(mode)))
+        except (OSError, AttributeError, ImportError):
+            return False
+
+    def __enter__(self):
+        ct = self.ct
+        mi, mo = ct.c_ulong(), ct.c_ulong()
+        self.k32.GetConsoleMode(self.hin, ct.byref(mi))
+        self.k32.GetConsoleMode(self.hout, ct.byref(mo))
+        self._saved = (mi.value, mo.value)
+        self.k32.SetConsoleMode(self.hin, 0)                       # без эха, построчного режима и Ctrl+C-сигнала
+        self.k32.SetConsoleMode(self.hout, mo.value | 0x0004 | 0x0001)   # VT-последовательности
+        return self
+
+    def __exit__(self, *exc):
+        if self._saved:
+            self.k32.SetConsoleMode(self.hin, self._saved[0])
+            self.k32.SetConsoleMode(self.hout, self._saved[1])
+
+    def _key_from(self, rec):
+        k = rec.Event.Key
+        return Key(k.wVirtualKeyCode, k.uChar if k.uChar != "\x00" else "", k.dwControlKeyState), k.wRepeatCount
+
+    def read_key(self):
+        """Блокирующее чтение следующего нажатия (только нажатие, не отпускание)."""
+        if self._queue:
+            return self._queue.pop(0)
+        ct = self.ct
+        rec, n = self.RECORD(), ct.c_ulong()
+        while True:
+            self.k32.ReadConsoleInputW(self.hin, ct.byref(rec), 1, ct.byref(n))
+            if rec.EventType != self.KEY_EVENT or not rec.Event.Key.bKeyDown:
+                continue
+            key, repeat = self._key_from(rec)
+            if not key.ch and key.vk in (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0x91):   # только модификаторы
+                continue
+            if "\ud800" <= key.ch <= "\udbff":              # суррогатная пара: ждём вторую половину
+                low = self.read_key()
+                key = Key(key.vk, (key.ch + low.ch).encode("utf-16", "surrogatepass").decode("utf-16"), key.state)
+            self._queue.extend([key] * (max(repeat, 1) - 1))
+            return key
+
+    def has_pending_keydown(self):
+        ct = self.ct
+        arr, n = (self.RECORD * 64)(), ct.c_ulong()
+        if not self.k32.PeekConsoleInputW(self.hin, arr, 64, ct.byref(n)):
+            return False
+        return bool(self._queue) or any(arr[i].EventType == self.KEY_EVENT and arr[i].Event.Key.bKeyDown
+                                        for i in range(n.value))
+
+    def inject(self, keys):
+        """Кладёт нажатия в очередь ввода консоли (для самопроверки)."""
+        ct = self.ct
+        recs = (self.RECORD * (len(keys) * 2))()
+        i = 0
+        for key in keys:
+            for down in (1, 0):
+                r = recs[i]
+                r.EventType = self.KEY_EVENT
+                r.Event.Key.bKeyDown = down
+                r.Event.Key.wRepeatCount = 1
+                r.Event.Key.wVirtualKeyCode = key.vk
+                r.Event.Key.uChar = key.ch or "\x00"
+                r.Event.Key.dwControlKeyState = key.state
+                i += 1
+        written = ct.c_ulong()
+        self.k32.WriteConsoleInputW(self.hin, recs, i, ct.byref(written))
+
+
+def _terminal_cols():
+    try:
+        return os.get_terminal_size().columns
+    except OSError:
+        return 80
+
+
+class Reader:
+    """Читает сообщение пользователя: редактор в консоли Windows или обычный input()."""
+
+    def __init__(self, history_path=None, completer=None):
+        self.history = History(history_path)
+        self.completer = completer
+        self.console = ConsoleReader() if ConsoleReader.available() else None
+
+    @property
+    def rich(self):
+        return self.console is not None
+
+    def read(self, prompt=PROMPT):
+        """Возвращает введённый текст; EOFError - пользователь вышел (Ctrl+C/Ctrl+D на пустой строке)."""
+        if not self.console:
+            return input(prompt)
+        ed = Editor(self.history, self.completer)
+        out = sys.stdout
+        with self.console as con:
+            row = 0
+            seq, row, total = render("", 0, _terminal_cols(), 0, prompt)
+            out.write(seq)
+            out.flush()
+            while True:
+                key = con.read_key()
+                paste = con.has_pending_keydown()
+                action = apply_key(ed, key, paste)
+                if action == SUBMIT:
+                    break
+                if action == EOF:
+                    out.write("\r\n")
+                    out.flush()
+                    raise EOFError
+                if paste and action is None:
+                    continue                                   # во время вставки перерисовываем только в конце
+                if action == HINT:
+                    below = total - 1 - row
+                    out.write((f"\x1b[{below}B" if below else "") + "\r\n" + "  ".join("/" + n for n in ed.hint) + "\r\n")
+                    row = 0
+                seq, row, total = render(ed.buf.text, ed.buf.pos, _terminal_cols(), row, prompt)
+                out.write(seq)
+                out.flush()
+            # курсор под блок
+            below = total - 1 - row
+            out.write((f"\x1b[{below}B" if below else "") + "\r\n")
+            out.flush()
+        text = ed.buf.text
+        self.history.add(text)
+        return text
+
+
+def read_message(reader, prompt=PROMPT):
+    """Сообщение пользователя с поддержкой блока между тройными кавычками."""
+    text = reader.read(prompt)
+    stripped = text.strip()
+    if not stripped.startswith('"""'):
+        return text
+    body = stripped[3:]
+    if body.rstrip().endswith('"""'):
+        return body.rstrip()[:-3].strip("\n")
+    parts = [body]
+    while True:
+        line = reader.read(CONT)
+        if line.rstrip().endswith('"""'):
+            parts.append(line.rstrip()[:-3])
+            break
+        parts.append(line)
+    return "\n".join(parts).strip("\n")

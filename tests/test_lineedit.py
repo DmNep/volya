@@ -1,0 +1,265 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from volya import lineedit as le
+from volya.lineedit import (ALT, CTRL, EOF, HINT, SHIFT, SUBMIT, VK_BACK, VK_DOWN, VK_LEFT, VK_RETURN,
+                            VK_RIGHT, VK_TAB, VK_UP, Buffer, Editor, History, Key, apply_key, read_message, render)
+
+from .termsim import Term
+
+
+def typed(ed, s, paste=False):
+    for ch in s:
+        apply_key(ed, Key(0, ch), paste)
+
+
+ENTER = Key(VK_RETURN, "\r")
+SHIFT_ENTER = Key(VK_RETURN, "\r", SHIFT)
+
+
+class BufferTests(unittest.TestCase):
+    def test_edit_and_move(self):
+        b = Buffer()
+        b.insert("привет")
+        b.left(); b.left()
+        b.insert("-")
+        self.assertEqual((b.text, b.pos), ("прив-ет", 5))
+        b.backspace()
+        b.delete()
+        self.assertEqual(b.text, "привт")
+
+    def test_up_down_keep_column(self):
+        b = Buffer("abcdef\nxy\n12345")
+        b.pos = 5                       # abcde|f
+        self.assertTrue(b.down())
+        self.assertEqual(b.pos, 7 + 2)  # короткая строка: конец строки xy
+        self.assertTrue(b.down())
+        self.assertEqual(b.text[b.pos:], "345")   # в строке 12345 колонка 2 -> после 12
+        self.assertFalse(b.down())
+        self.assertTrue(b.up()); self.assertTrue(b.up())
+        self.assertFalse(b.up())
+
+    def test_words(self):
+        b = Buffer("один два  три")
+        b.word_left()
+        self.assertEqual(b.text[b.pos:], "три")
+        b.word_left()
+        self.assertEqual(b.text[b.pos:], "два  три")
+        b.kill_word_back()
+        self.assertEqual(b.text, "два  три")
+        b.word_right()
+        self.assertEqual(b.pos, 3)
+
+    def test_kill_line_parts(self):
+        b = Buffer("ab\ncdef")
+        b.pos = 5
+        b.kill_to_line_end()
+        self.assertEqual(b.text, "ab\ncd")
+        b.kill_to_line_start()
+        self.assertEqual(b.text, "ab\n")
+        b.kill_to_line_start()       # уже в начале строки: убирает перевод строки
+        self.assertEqual(b.text, "ab")
+
+
+class KeyTests(unittest.TestCase):
+    def test_enter_submits_shift_enter_adds_line(self):
+        ed = Editor()
+        typed(ed, "абзац")
+        self.assertIsNone(apply_key(ed, SHIFT_ENTER))
+        typed(ed, "второй")
+        self.assertEqual(ed.buf.text, "абзац\nвторой")
+        self.assertEqual(apply_key(ed, ENTER), SUBMIT)
+
+    def test_other_newline_variants(self):
+        for key in (Key(VK_RETURN, "\r", ALT), Key(VK_RETURN, "\n", CTRL), Key(0x4A, "\n", CTRL)):
+            ed = Editor()
+            typed(ed, "a")
+            apply_key(ed, key)
+            self.assertEqual(ed.buf.text, "a\n", key)
+
+    def test_paste_turns_enter_into_newline(self):
+        ed = Editor()
+        typed(ed, "строка1", paste=True)
+        self.assertIsNone(apply_key(ed, ENTER, paste=True))
+        typed(ed, "строка2", paste=True)
+        self.assertEqual(ed.buf.text, "строка1\nстрока2")
+        self.assertEqual(apply_key(ed, ENTER, paste=False), SUBMIT)   # последний Enter без очереди - отправка
+
+    def test_ctrl_c_and_d(self):
+        ed = Editor()
+        typed(ed, "abc")
+        self.assertIsNone(apply_key(ed, Key(0x43, "\x03", CTRL)))
+        self.assertEqual(ed.buf.text, "")
+        self.assertEqual(apply_key(ed, Key(0x43, "\x03", CTRL)), EOF)
+        self.assertEqual(apply_key(ed, Key(0x44, "\x04", CTRL)), EOF)
+        typed(ed, "ab")
+        ed.buf.left()
+        apply_key(ed, Key(0x44, "\x04", CTRL))        # Ctrl+D при тексте удаляет символ
+        self.assertEqual(ed.buf.text, "a")
+
+    def test_altgr_char_is_text_not_ctrl(self):
+        ed = Editor()
+        apply_key(ed, Key(0x51, "@", le.LCTRL | le.RALT))
+        self.assertEqual(ed.buf.text, "@")
+
+    def test_ctrl_shortcuts(self):
+        ed = Editor()
+        typed(ed, "hello world")
+        apply_key(ed, Key(0x57, "\x17", CTRL))          # Ctrl+W
+        self.assertEqual(ed.buf.text, "hello ")
+        apply_key(ed, Key(0x41, "\x01", CTRL))          # Ctrl+A
+        self.assertEqual(ed.buf.pos, 0)
+        apply_key(ed, Key(0x45, "\x05", CTRL))          # Ctrl+E
+        self.assertEqual(ed.buf.pos, 6)
+        apply_key(ed, Key(VK_BACK, "\x7f", CTRL))       # Ctrl+Backspace
+        self.assertEqual(ed.buf.text, "")
+
+    def test_arrows_and_history(self):
+        h = History()
+        h.add("первое"); h.add("второе\nс переносом")
+        ed = Editor(h)
+        typed(ed, "черновик")
+        apply_key(ed, Key(VK_UP))
+        self.assertEqual(ed.buf.text, "второе\nс переносом")
+        apply_key(ed, Key(VK_UP))                       # внутри многострочного текста - по строкам
+        self.assertEqual(ed.buf.text, "второе\nс переносом")
+        apply_key(ed, Key(VK_UP))                       # теперь на первой строке - дальше по истории
+        self.assertEqual(ed.buf.text, "первое")
+        apply_key(ed, Key(VK_DOWN))
+        apply_key(ed, Key(VK_DOWN))
+        self.assertEqual(ed.buf.text, "черновик")       # вернулись к черновику
+
+    def test_left_right_ctrl(self):
+        ed = Editor()
+        typed(ed, "a b")
+        apply_key(ed, Key(VK_LEFT, "", CTRL))
+        self.assertEqual(ed.buf.pos, 2)
+        apply_key(ed, Key(VK_RIGHT))
+        self.assertEqual(ed.buf.pos, 3)
+
+    def test_tab_completion(self):
+        names = ["clear", "cwd", "help"]
+        ed = Editor(completer=lambda p: [n for n in names if n.startswith(p)])
+        typed(ed, "/he")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual(ed.buf.text, "/help ")
+        ed = Editor(completer=lambda p: [n for n in names if n.startswith(p)])
+        typed(ed, "/c")
+        self.assertEqual(apply_key(ed, Key(VK_TAB, "\t")), HINT)
+        self.assertEqual(ed.hint, ["clear", "cwd"])
+        typed(ed, "l")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual(ed.buf.text, "/clear ")
+
+    def test_tab_in_plain_text_inserts_spaces(self):
+        ed = Editor(completer=lambda p: [])
+        typed(ed, "x")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual(ed.buf.text, "x    ")
+
+
+class HistoryTests(unittest.TestCase):
+    def test_persist_dedupe_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "sub" / "history"
+            h = History(p)
+            h.add("один"); h.add("один"); h.add("  "); h.add("два\nстроки")
+            self.assertEqual(History(p).items, ["один", "два\nстроки"])
+            for i in range(History.LIMIT + 5):
+                h.add(f"x{i}")
+            self.assertEqual(len(History(p).items), History.LIMIT)
+
+
+class FakeReader:
+    def __init__(self, *lines):
+        self.lines = list(lines)
+        self.prompts = []
+
+    def read(self, prompt):
+        self.prompts.append(prompt)
+        return self.lines.pop(0)
+
+
+class ReadMessageTests(unittest.TestCase):
+    def test_plain(self):
+        self.assertEqual(read_message(FakeReader("привет")), "привет")
+
+    def test_one_line_block(self):
+        self.assertEqual(read_message(FakeReader('"""один\nдва"""')), "один\nдва")
+
+    def test_multi_read_block(self):
+        r = FakeReader('"""', "первая", "вторая", 'конец"""')
+        self.assertEqual(read_message(r), "первая\nвторая\nконец")
+        self.assertEqual(r.prompts[1:], [le.CONT] * 3)
+
+    def test_block_text_on_opening_line(self):
+        r = FakeReader('"""начало', 'конец"""')
+        self.assertEqual(read_message(r), "начало\nконец")
+
+
+class RenderTests(unittest.TestCase):
+    """Прогоняем ANSI-вывод через эмулятор терминала."""
+
+    def draw(self, cols, steps):
+        """steps: список (text, pos); перерисовка идёт поверх предыдущей, как в реальном редакторе."""
+        term, row = Term(cols), 0
+        for text, pos in steps:
+            seq, row, total = render(text, pos, cols, row)
+            term.feed(seq)
+        return term, row
+
+    def test_single_line(self):
+        term, row = self.draw(40, [("", 0), ("при", 3), ("привет", 6)])
+        self.assertEqual(term.lines(), ["> привет"])
+        self.assertEqual((term.r, term.c), (0, 8))
+
+    def test_cursor_in_middle(self):
+        term, _ = self.draw(40, [("привет", 6), ("привет", 3)])
+        self.assertEqual((term.r, term.c), (0, 2 + 3))
+
+    def test_multiline_cursor_and_redraw_in_place(self):
+        steps = [("a", 1), ("a\nb", 3), ("a\nbc", 4), ("a\nbc", 1)]
+        term, row = self.draw(40, steps)
+        self.assertEqual(term.lines(), ["> a", "· bc"])
+        self.assertEqual((term.r, term.c, row), (0, 3, 0))
+        term, _ = self.draw(40, steps[:3] + [("a\nbc\nd", 6)])
+        self.assertEqual(term.lines(), ["> a", "· bc", "· d"])
+        self.assertEqual((term.r, term.c), (2, 3))
+
+    def test_wrapping_long_line(self):
+        text = "x" * 25                      # префикс 2 + 25 = 27 ячеек при ширине 10 -> 3 строки
+        term, row = self.draw(10, [("", 0), (text, 25)])
+        self.assertEqual(term.lines(), ["> xxxxxxxx", "xxxxxxxxxx", "xxxxxxx"])
+        self.assertEqual((term.r, term.c), (2, 7))
+        term, _ = self.draw(10, [("", 0), (text, 25), (text, 5)])        # курсор в первой строке после длинной
+        self.assertEqual((term.r, term.c), (0, 7))
+
+    def test_shrinking_clears_old_rows(self):
+        term, _ = self.draw(10, [("x" * 25, 25), ("x", 1)])
+        self.assertEqual(term.lines(), ["> x"])
+
+    def test_exact_fill_line(self):
+        term, row = self.draw(10, [("", 0), ("a" * 8, 8)])               # ровно 10 ячеек вместе с префиксом
+        self.assertEqual(term.lines(), ["> aaaaaaaa"])
+        self.assertEqual(term.r, 0)
+        term, _ = self.draw(10, [("", 0), ("a" * 8, 8), ("a" * 9, 9)])
+        self.assertEqual(term.lines(), ["> aaaaaaaa", "a"])
+        self.assertEqual((term.r, term.c), (1, 1))
+
+    def test_wide_characters(self):
+        term, _ = self.draw(10, [("日本語", 3)])
+        self.assertEqual((term.r, term.c), (0, 2 + 6))
+
+    def test_block_on_redraw_after_other_output_above(self):
+        term = Term(30)
+        term.feed("ответ модели\r\n")
+        seq, row, _ = render("a\nb", 3, 30, 0)
+        term.feed(seq)
+        seq, row, _ = render("a\nb!", 4, 30, row)
+        term.feed(seq)
+        self.assertEqual(term.lines(), ["ответ модели", "> a", "· b!"])
+
+
+if __name__ == "__main__":
+    unittest.main()

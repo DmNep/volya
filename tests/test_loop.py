@@ -1,0 +1,124 @@
+import json
+import sys
+import unittest
+
+from volya.backends import BackendError
+from volya.loop import Agent
+from volya.session import Session
+
+from . import fakeserver as fs
+from .helpers import Base
+
+WIN = sys.platform == "win32"
+
+
+@unittest.skipUnless(WIN, "нужен PowerShell")
+class LoopTests(Base):
+    def test_tool_call_then_answer(self):
+        self.srv.replies += [
+            fs.anthropic_tool("powershell", json.dumps({"command": "echo привет"})),
+            fs.anthropic_text("Готово"),
+        ]
+        a = self.anthropic_agent()
+        self.assertTrue(a.ask("скажи привет"))
+        roles = [m["role"] for m in a.messages]
+        self.assertEqual(roles, ["user", "assistant", "user", "assistant"])
+        result = a.messages[2]["content"][0]
+        self.assertEqual(result["tool_use_id"], "toolu_1")
+        self.assertIn("привет", result["content"])
+        self.assertIn("[exit 0]", result["content"])
+        self.assertIn("[context", result["content"])          # счётчик дописан к результату
+        self.assertIn("$ echo привет", self.out.getvalue())
+        self.assertIn("Готово", self.out.getvalue())
+        # вторая отправка содержит результат инструмента
+        second = self.srv.requests[1][1]["messages"]
+        self.assertEqual(second[-1]["content"][0]["type"], "tool_result")
+
+    def test_session_saved_and_loadable(self):
+        self.srv.replies.append(fs.anthropic_text("ok", tin=11, tout=3))
+        a = self.anthropic_agent()
+        a.ask("hi")
+        messages, usage = a.session.load()
+        self.assertEqual(messages[0]["content"], "hi")
+        self.assertEqual((usage["in"], usage["out"]), (11, 3))
+
+    def test_reset_replaces_history(self):
+        self.srv.replies += [
+            fs.anthropic_tool("reset", json.dumps({"summary": "сделано А и Б"})),
+            fs.anthropic_text("продолжаю"),
+        ]
+        a = self.anthropic_agent()
+        a.ask("долгая задача")
+        self.assertEqual(a.messages[0]["content"].splitlines()[1], "сделано А и Б")
+        self.assertEqual(a.messages[-1]["role"], "assistant")
+        self.assertEqual(len(a.messages), 2)
+
+    def test_bad_arguments_are_reported_to_the_model(self):
+        self.srv.replies += [fs.anthropic_tool("powershell", '{"command": "echo'), fs.anthropic_text("понял")]
+        a = self.anthropic_agent()
+        a.ask("x")
+        self.assertIn("[error", a.messages[2]["content"][0]["content"])
+        self.assertIn("command", a.messages[2]["content"][0]["content"])
+
+    def test_unknown_tool(self):
+        self.srv.replies += [fs.anthropic_tool("fly", "{}"), fs.anthropic_text("ладно")]
+        a = self.anthropic_agent()
+        a.ask("x")
+        self.assertIn("unknown tool fly", a.messages[2]["content"][0]["content"])
+
+    def test_openai_backend_full_cycle(self):
+        self.srv.replies += [
+            fs.openai_tool("powershell", json.dumps({"command": "echo ok"})),
+            fs.openai_text("все хорошо", reasoning="проверю"),
+        ]
+        a = self.openai_agent()
+        self.assertTrue(a.ask("проверь"))
+        self.assertEqual(a.messages[-1]["content"], [{"type": "text", "text": "все хорошо"}])
+        second = self.srv.requests[1][1]["messages"]
+        self.assertEqual(second[-1]["role"], "tool")
+
+
+class FailureTests(Base):
+    def test_server_error_keeps_history_valid(self):
+        self.srv.replies.append(("error", 500, "boom"))
+        a = self.anthropic_agent()
+        self.assertFalse(a.ask("x"))
+        self.assertIn("[ошибка]", self.out.getvalue())
+        self.assertEqual(a.messages, [{"role": "user", "content": "x"}])
+
+    def test_interrupt_is_handled(self):
+        class Stub:
+            model = "m"
+
+            def stream(self, *a, **k):
+                raise KeyboardInterrupt
+
+        a = Agent(Stub(), self.console, Session())
+        self.assertFalse(a.ask("x"))
+        self.assertIn("[прервано]", self.out.getvalue())
+        self.assertEqual(len(a.messages), 1)
+
+    def test_repair_drops_dangling_tool_use(self):
+        a = self.anthropic_agent()
+        a.messages = [{"role": "user", "content": "x"},
+                      {"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": "powershell",
+                                                         "input": {"command": "ls"}}]}]
+        a.repair()
+        self.assertEqual(len(a.messages), 1)
+
+    def test_empty_reply_is_not_stored(self):
+        self.srv.replies.append(fs.anthropic_text("", tin=1, tout=0)[:1] + [{"type": "message_delta", "delta": {}, "usage": {"output_tokens": 0}}])
+        a = self.anthropic_agent()
+        a.ask("x")
+        self.assertIn("пустой ответ", self.out.getvalue())
+        self.assertEqual(len(a.messages), 1)
+
+    def test_meter_cost(self):
+        a = self.anthropic_agent()
+        a.price = (3.0, 15.0)
+        a.usage.update({"in": 1_000_000, "out": 100_000, "ctx": 5})
+        self.assertIn("$4.500", a.meter())
+
+
+if __name__ == "__main__":
+    unittest.main()
