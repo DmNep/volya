@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 
-from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events
+from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
 
 
 class AnthropicBackend:
@@ -64,5 +64,7 @@ class AnthropicBackend:
                     err = ev.get("error", {})
                     raise BackendError(f"{err.get('type', 'error')}: {err.get('message', err)}",
                                        retryable=err.get("type") in ("overloaded_error", "api_error"))
+        if not stop:                      # message_delta со stop_reason не пришёл: поток оборван
+            raise truncated()
         out = [blocks[i] for i in sorted(blocks) if blocks[i]["type"] in ("text", "tool_use")]
         return Reply(out, tokens_in, tokens_out, stop, time.time() - t0)

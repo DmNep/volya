@@ -5,7 +5,7 @@ import os
 import time
 
 from . import prompt, tools
-from .backends import BackendError
+from .backends import BackendError, ContextOverflow
 
 
 class Agent:
@@ -18,6 +18,8 @@ class Agent:
         self.messages = []
         self.usage = {"in": 0, "out": 0, "ctx": 0}
         self.t0 = time.time()
+        self.retry_delays = (1, 2, 4, 8)      # пауза перед каждым повтором временной ошибки
+        self.sleep = time.sleep
 
     # --- состояние -------------------------------------------------------
     def meter(self):
@@ -63,6 +65,9 @@ class Agent:
         except KeyboardInterrupt:
             self.console.end()
             self.console.line("[прервано]")
+        except ContextOverflow as e:
+            self.console.end()
+            self.console.line(f"[контекст переполнен] {e}\n  Очистите историю: /clear (или начните с -c после ручного резюме).")
         except BackendError as e:
             self.console.end()
             self.console.line(f"[ошибка] {e}")
@@ -70,11 +75,48 @@ class Agent:
         self.save()
         return False
 
+    def _stream(self):
+        """Один вызов модели с повторами при временных ошибках (сеть, 429, 5xx, обрыв потока)."""
+        c = self.console
+        delays = list(self.retry_delays)
+        total = len(delays)
+        while True:
+            try:
+                return self.backend.stream(prompt.build(os.getcwd()), self.messages, tools.TOOLS,
+                                           on_text=c.text, on_thinking=c.thinking)
+            except BackendError as e:
+                if not e.retryable or not delays:
+                    raise
+                wait = delays.pop(0)
+                c.end()
+                c.line(f"[повтор {total - len(delays)}/{total} через {wait}с: {e}]")
+                self.sleep(wait)
+
+    def _run_tool(self, b):
+        """Выполняет один вызов инструмента. Любая ошибка становится текстом для модели. -> (текст, резюме для reset)."""
+        c = self.console
+        args = b.get("input") or {}
+        try:
+            if b["name"] == "reset":
+                summary = args.get("summary")
+                if isinstance(summary, str) and summary.strip():
+                    c.line("· reset context")
+                    return "ok", summary
+                return "[error: reset needs a non-empty string argument `summary`]", None
+            if b["name"] == "powershell":
+                if isinstance(args.get("command"), str):
+                    c.line("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
+                out = tools.run_command(args)
+                c.line(out)
+                return out, None
+            return f"[error: unknown tool {b['name']}]", None
+        except Exception as e:  # noqa: BLE001  инструмент не должен ронять агента
+            return f"[error: {type(e).__name__}: {e}]", None
+
     def _turn(self):
         c = self.console
         while True:
-            reply = self.backend.stream(prompt.build(os.getcwd()), self.messages, tools.TOOLS,
-                                        on_text=c.text, on_thinking=c.thinking)
+            reply = self._stream()
             c.end()
             self.usage["in"] += reply.tokens_in
             self.usage["out"] += reply.tokens_out
@@ -84,27 +126,21 @@ class Agent:
                 self.save()
                 return
             self.messages.append({"role": "assistant", "content": reply.blocks})
+            calls = [b for b in reply.blocks if b["type"] == "tool_use"]
             results, reset_to = [], None
-            for b in reply.blocks:
-                if b["type"] != "tool_use":
-                    continue
-                args = b.get("input") or {}
-                if b["name"] == "reset":
-                    summary = args.get("summary")
-                    if isinstance(summary, str) and summary.strip():
-                        reset_to = summary
-                        out = "ok"
-                        c.line("· reset context")
-                    else:
-                        out = "[error: reset needs a non-empty string argument `summary`]"
-                elif b["name"] == "powershell":
-                    if isinstance(args.get("command"), str):
-                        c.line("$ " + args["command"])
-                    out = tools.run_command(args)
-                    c.line(out)
-                else:
-                    out = f"[error: unknown tool {b['name']}]"
-                results.append({"type": "tool_result", "tool_use_id": b["id"], "content": out + self.meter()})
+            try:
+                for b in calls:
+                    out, summary = self._run_tool(b)
+                    reset_to = summary if summary is not None else reset_to
+                    results.append({"type": "tool_result", "tool_use_id": b["id"], "content": out + self.meter()})
+            except KeyboardInterrupt:
+                # модель должна знать, что команда была прервана, а не пропала бесследно
+                for b in calls[len(results):]:
+                    results.append({"type": "tool_result", "tool_use_id": b["id"],
+                                    "content": "[interrupted by user]" + self.meter()})
+                self.messages.append({"role": "user", "content": results})
+                self.save()
+                raise
             if not results:
                 self.save()
                 return

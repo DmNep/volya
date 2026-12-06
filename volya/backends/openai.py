@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events
+from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
 
 
 def to_openai(system, messages):
@@ -69,9 +69,12 @@ class OpenAIBackend:
                     for t in tools]}
         text, calls = "", {}
         tokens_in = tokens_out = 0
-        stop = ""
+        stop, done = "", False
         with open_stream(self.base_url + "/chat/completions", self._headers(), body, self.timeout) as resp:
             for ev in sse_events(resp):
+                if ev.get("_done"):
+                    done = True
+                    continue
                 u = ev.get("usage")
                 if u:
                     tokens_in, tokens_out = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
@@ -90,6 +93,8 @@ class OpenAIBackend:
                         c["name"] = f.get("name") or c["name"]
                         c["args"] += f.get("arguments") or ""
                     stop = ch.get("finish_reason") or stop
+        if not (stop or done):            # ни finish_reason, ни [DONE]: поток оборван
+            raise truncated()
         if not tokens_in:  # сервер не прислал usage -> грубая оценка
             tokens_in = len(json.dumps(body["messages"], ensure_ascii=False)) // 3
             tokens_out = (len(text) + sum(len(c["args"]) for c in calls.values())) // 3

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -17,6 +18,13 @@ class BackendError(Exception):
         self.retryable = retryable
 
 
+class ContextOverflow(BackendError):
+    """Запрос не помещается в окно контекста модели."""
+
+
+_OVERFLOW = re.compile(r"context|too long|too many tokens|maximum.{0,20}(length|tokens)|prompt is too", re.I)
+
+
 @dataclass
 class Reply:
     blocks: list = field(default_factory=list)   # блоки в формате Anthropic: text / tool_use
@@ -24,6 +32,10 @@ class Reply:
     tokens_out: int = 0
     stop_reason: str = ""
     latency_s: float = 0.0
+
+
+def truncated():
+    return BackendError("поток ответа оборван до завершения", retryable=True)
 
 
 def _noop(_s):
@@ -36,6 +48,9 @@ def open_stream(url, headers, body, timeout):
         return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:2000]
+        e.close()
+        if e.code in (400, 413) and _OVERFLOW.search(detail):
+            raise ContextOverflow(f"HTTP {e.code}: {detail}", status=e.code) from None
         raise BackendError(f"HTTP {e.code}: {detail}", status=e.code,
                            retryable=e.code in (408, 409, 429) or e.code >= 500) from None
     except urllib.error.URLError as e:
@@ -45,7 +60,10 @@ def open_stream(url, headers, body, timeout):
 
 
 def sse_events(resp):
-    """Отдаёт JSON-события из потока server-sent events. Битые строки пропускает."""
+    """Отдаёт JSON-события из потока server-sent events. Битые строки пропускает.
+
+    Маркер конца OpenAI-потока [DONE] отдаётся как {"_done": True}. Обрыв соединения http.client
+    часто выглядит как обычный конец данных, поэтому полноту ответа проверяют сами бэкенды."""
     try:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -53,6 +71,7 @@ def sse_events(resp):
                 continue
             payload = line[5:].strip()
             if payload == "[DONE]":
+                yield {"_done": True}
                 return
             try:
                 yield json.loads(payload)
@@ -62,12 +81,25 @@ def sse_events(resp):
         raise BackendError(f"обрыв потока: {e}", retryable=True) from None
 
 
+def _safe_repair(raw):
+    """Только безопасные исправления: блок ```json и висящие запятые. Оборванные строки НЕ достраиваем:
+    команда, обрезанная по max_tokens, не должна выполниться недописанной."""
+    s = raw.strip()
+    m = re.match(r"^```(?:json)?\s*(.*?)\s*```$", s, re.S)
+    if m:
+        s = m.group(1)
+    return re.sub(r",\s*([}\]])", r"\1", s)
+
+
 def parse_args(raw):
     """Аргументы инструмента из строки JSON. Битый JSON -> маркер ошибки вместо тихой подмены на {}."""
     if not raw or not raw.strip():
         return {}
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        return {"_invalid_json": raw[:300]}
-    return value if isinstance(value, dict) else {"_invalid_json": raw[:300]}
+    for candidate in (raw, _safe_repair(raw)):
+        try:
+            value = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return {"_invalid_json": raw[:300]}

@@ -4,10 +4,10 @@ from __future__ import annotations
 import os
 
 from .anthropic import AnthropicBackend
-from .base import BackendError, Reply
+from .base import BackendError, ContextOverflow, Reply
 from .openai import OpenAIBackend
 
-__all__ = ["AnthropicBackend", "OpenAIBackend", "BackendError", "Reply", "make"]
+__all__ = ["AnthropicBackend", "OpenAIBackend", "BackendError", "ContextOverflow", "Reply", "make"]
 
 
 def make(spec):

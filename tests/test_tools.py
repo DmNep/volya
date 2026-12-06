@@ -8,11 +8,11 @@ WIN = sys.platform == "win32"
 
 class LimitTests(unittest.TestCase):
     def test_short_unchanged(self):
-        self.assertEqual(tools.limit_output("abc", 10), "abc")
+        self.assertEqual(tools.limit_output("abc", 10, save=False), "abc")
 
     def test_long_keeps_head_and_tail(self):
         s = "A" * 100 + "B" * 100
-        out = tools.limit_output(s, 50)
+        out = tools.limit_output(s, 50, save=False)
         self.assertTrue(out.startswith("A" * 25))
         self.assertTrue(out.endswith("B" * 25))
         self.assertIn("truncated 150 chars", out)

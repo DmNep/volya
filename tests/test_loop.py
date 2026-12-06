@@ -107,7 +107,7 @@ class FailureTests(Base):
         self.assertEqual(len(a.messages), 1)
 
     def test_empty_reply_is_not_stored(self):
-        self.srv.replies.append(fs.anthropic_text("", tin=1, tout=0)[:1] + [{"type": "message_delta", "delta": {}, "usage": {"output_tokens": 0}}])
+        self.srv.replies.append(fs.anthropic_text("", tin=1, tout=0)[:1] + [{"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 0}}])
         a = self.anthropic_agent()
         a.ask("x")
         self.assertIn("пустой ответ", self.out.getvalue())

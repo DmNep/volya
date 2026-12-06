@@ -126,6 +126,19 @@ class OpenAITests(Base):
         self.assertEqual(m[3], {"role": "tool", "tool_call_id": "c1", "content": "file.txt"})
 
 
+class ParseArgsTests(unittest.TestCase):
+    def test_safe_repairs(self):
+        from volya.backends.base import parse_args
+        self.assertEqual(parse_args('```json\n{"command": "ls"}\n```'), {"command": "ls"})
+        self.assertEqual(parse_args('{"command": "ls", }'), {"command": "ls"})
+        self.assertEqual(parse_args(""), {})
+
+    def test_truncated_command_is_never_completed(self):
+        from volya.backends.base import parse_args
+        for raw in ('{"command": "Remove-Item C:\\\\data\\\\old', '{"command": "ls"', "[1, 2]", "nonsense"):
+            self.assertIn("_invalid_json", parse_args(raw), raw)
+
+
 class FactoryTests(unittest.TestCase):
     def test_make_kinds(self):
         a = make(BackendSpec("a", "anthropic", model="m", api_key="k"))

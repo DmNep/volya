@@ -85,6 +85,17 @@ class FakeServer:
                 body = json.loads(self.rfile.read(n) or b"{}")
                 outer.requests.append((self.path, body, dict(self.headers)))
                 reply = outer.replies.pop(0) if outer.replies else ("error", 500, "no scripted reply")
+                if isinstance(reply, tuple) and reply[0] == "drop":
+                    # обещаем больше байт, чем отдаём, и закрываем соединение: клиент видит IncompleteRead
+                    data = b"".join(b"data: " + json.dumps(e).encode() + b"\n\n" for e in reply[1])
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("content-length", str(len(data) + 500))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 if isinstance(reply, tuple):
                     self.send_response(reply[1])
                     self.end_headers()

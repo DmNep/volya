@@ -34,8 +34,15 @@ class Base(unittest.TestCase):
 
     def anthropic_agent(self):
         be = AnthropicBackend("fake", "key", self.srv.url)
-        return Agent(be, self.console, Session(), backend_name="anthropic")
+        return self._fast(Agent(be, self.console, Session(), backend_name="anthropic"))
 
     def openai_agent(self):
         be = OpenAIBackend(self.srv.url + "/v1", "fake")
-        return Agent(be, self.console, Session(), backend_name="local")
+        return self._fast(Agent(be, self.console, Session(), backend_name="local"))
+
+    def _fast(self, agent):
+        """Повторы без реальных пауз; паузы пишутся в agent.sleeps."""
+        agent.retry_delays = ()
+        agent.sleeps = []
+        agent.sleep = agent.sleeps.append
+        return agent
