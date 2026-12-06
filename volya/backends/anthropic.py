@@ -18,6 +18,11 @@ class AnthropicBackend:
         self.timeout = timeout
         self.context = 200000          # окно по умолчанию; точное значение задаётся в config.toml (context = ...)
         self.cache = True              # cache_control на системный промпт и последнее сообщение
+        self.temperature = None
+        self.think_tags = False
+        self.retry_empty = 0
+        self.max_tokens_field = "max_tokens"
+        self.extra = {}
 
     def describe(self):
         return f"{self.model} @ {self.base_url}"
@@ -49,6 +54,9 @@ class AnthropicBackend:
         if self.cache:
             body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
             body["messages"] = self._with_cache_mark(messages)
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        body.update(self.extra)
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
         blocks, jbuf = {}, {}
         tokens_in = tokens_out = 0

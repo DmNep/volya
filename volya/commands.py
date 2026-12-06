@@ -108,7 +108,9 @@ def _model(app, args):
 @command("meter", "подробный счётчик контекста, токенов и стоимости")
 def _meter(app, args):
     a = app.agent
-    app.console.line(a.meter().strip() + f"\n[сообщений в истории: {len(a.messages)} | сессия: {a.session.name}]")
+    r = a.last_reply
+    speed = f" | последний ответ {r.tokens_out / r.latency_s:.1f} ток/с" if r and r.latency_s else ""
+    app.console.line(a.meter().strip() + f"\n[сообщений в истории: {len(a.messages)} | сессия: {a.session.name}{speed}]")
 
 
 @command("clear", "очистить историю диалога")
@@ -216,6 +218,20 @@ def _compact(app, args):
             for m in app.agent.messages[before:] if m["role"] == "assistant" and isinstance(m["content"], list)
             for b in m["content"]):
         app.console.line("[модель не вызвала reset; история не сжата]")
+
+
+@command("trace", "где лежат трассировка и файл сессии")
+def _trace(app, args):
+    from . import trace
+    a = app.agent
+    app.console.line(f"трассировка: {trace.path_for(a.session.name)}")
+    app.console.line(f"сессия:      {a.session.path}")
+
+
+@command("probe", "проверить подключённый сервер: инструменты, кириллица, usage, окно, скорость")
+def _probe(app, args):
+    from . import probe
+    probe.run(app.agent.backend, app.console.line)
 
 
 @command("skills", "список навыков (markdown-инструкции для модели)")

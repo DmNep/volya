@@ -32,6 +32,7 @@ class Reply:
     tokens_out: int = 0
     stop_reason: str = ""
     latency_s: float = 0.0
+    estimated: bool = False          # токены оценены, сервер usage не прислал
 
 
 def truncated():
@@ -89,6 +90,58 @@ def _safe_repair(raw):
     if m:
         s = m.group(1)
     return re.sub(r",\s*([}\]])", r"\1", s)
+
+
+class ThinkSplitter:
+    """Отделяет <think>…</think> в НАЧАЛЕ ответа (серверы без разбора размышлений). Теги посреди ответа не трогаются."""
+
+    OPEN, CLOSE = "<think>", "</think>"
+
+    def __init__(self, on_text, on_thinking):
+        self.on_text, self.on_thinking = on_text, on_thinking
+        self.state, self.buf, self.text = "start", "", ""
+
+    def _emit_text(self, s):
+        if s:
+            self.text += s
+            self.on_text(s)
+
+    def feed(self, chunk):
+        self.buf += chunk
+        if self.state == "start":
+            head = self.buf.lstrip()
+            if head.startswith(self.OPEN):
+                self.state, self.buf = "think", head[len(self.OPEN):]
+            elif self.OPEN.startswith(head):
+                return                          # пока непонятно, ждём
+            else:
+                self.state = "text"
+        if self.state == "think":
+            end = self.buf.find(self.CLOSE)
+            if end >= 0:
+                if end:
+                    self.on_thinking(self.buf[:end])
+                self.state, self.buf = "after", self.buf[end + len(self.CLOSE):]
+            else:
+                keep = len(self.CLOSE) - 1      # хвост может оказаться началом закрывающего тега
+                if len(self.buf) > keep:
+                    self.on_thinking(self.buf[:-keep])
+                    self.buf = self.buf[-keep:]
+                return
+        if self.state == "after":
+            self.buf = self.buf.lstrip()
+            if not self.buf:
+                return
+            self.state = "text"
+        self._emit_text(self.buf)
+        self.buf = ""
+
+    def finish(self):
+        if self.state == "think" and self.buf:
+            self.on_thinking(self.buf)
+        elif self.state == "start":
+            self._emit_text(self.buf)
+        self.buf = ""
 
 
 def parse_args(raw):

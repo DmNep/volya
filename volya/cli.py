@@ -5,7 +5,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, commands, config
+from . import __version__, commands, config, probe, profiles
 from .backends import BackendError, make
 from .commands import Quit
 from .lineedit import Reader, read_message
@@ -52,10 +52,14 @@ class App:
             except BackendError as e:
                 c.line(f"[ошибка] {e}")
                 return
-            a.set_backend(backend, arg, spec.price)
+            _, price = profiles.apply(backend, spec, self.cfg)
+            a.set_backend(backend, arg, price)
             self.banner()
         else:
             a.backend.model = arg
+            spec = self.cfg.backends.get(a.backend_name)
+            if spec is not None:
+                _, a.price = profiles.apply(a.backend, spec, self.cfg)
             c.line(f"[модель: {arg}]")
 
 
@@ -65,7 +69,8 @@ def build_agent(cfg, name, model_override, console, session):
         spec.model = model_override
     backend = make(spec)
     backend.prepare()
-    return Agent(backend, console, session, spec.price, name)
+    _, price = profiles.apply(backend, spec, cfg)
+    return Agent(backend, console, session, price, name)
 
 
 def pick_session(args, console):
@@ -114,6 +119,7 @@ def parse(argv):
     p.add_argument("--undo", action="store_true", help="включить откат хода (/undo): снимок папки перед каждым ходом")
     p.add_argument("--autocompact", type=float, metavar="ДОЛЯ",
                    help="при заполнении окна на эту долю (0.8) просить модель сделать reset")
+    p.add_argument("--probe", action="store_true", help="проверить сервер выбранного бэкенда и выйти")
     p.add_argument("-b", "--backend", help="имя бэкенда из config.toml")
     p.add_argument("-m", "--model", help="id модели")
     p.add_argument("--version", action="version", version=f"volya {__version__}")
@@ -138,6 +144,15 @@ def main(argv=None):
     if args.list:
         print_sessions(console)
         return 0
+    if args.probe:
+        try:
+            agent = build_agent(cfg, name, args.model, console, Session())
+        except BackendError as e:
+            console.line(f"[ошибка] {e}")
+            return 1
+        ok = probe.run(agent.backend, console.line)
+        console.line("\nдля config.toml:\n" + probe.suggestion(name, agent.backend))
+        return 0 if ok else 1
     session, code = pick_session(args, console)
     if code:
         return code

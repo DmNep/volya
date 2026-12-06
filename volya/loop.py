@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 
-from . import prompt, tools
+from . import prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
 from .shadow import ShadowError
@@ -29,6 +30,8 @@ class Agent:
         self.shadow = None                    # Shadow при включённом откате (--undo)
         self.autocompact = 0.0                # доля окна, после которой модель просят сделать reset (0 - выключено)
         self._compact_asked = False
+        self.max_steps = 0                    # предел обращений к модели за ход (0 - без предела; нужен эвалам)
+        self.last_reply = None
 
     # --- состояние -------------------------------------------------------
     def meter(self):
@@ -167,6 +170,9 @@ class Agent:
         if self.autocompact and self.context_ratio() >= self.autocompact:
             self.console.line(f"[контекст {int(self.context_ratio() * 100)}%: /compact освободит место]")
 
+    def trace(self, kind, **fields):
+        trace.write(self.session.name, kind, **fields)
+
     def _stream(self):
         """Один вызов модели с повторами при временных ошибках (сеть, 429, 5xx, обрыв потока)."""
         c = self.console
@@ -174,9 +180,17 @@ class Agent:
         total = len(delays)
         while True:
             try:
-                return self.backend.stream(prompt.build(os.getcwd()), self.messages, tools.TOOLS,
-                                           on_text=c.text, on_thinking=c.thinking)
+                reply = self.backend.stream(prompt.build(os.getcwd()), self.messages, tools.TOOLS,
+                                            on_text=c.text, on_thinking=c.thinking)
+                self.last_reply = reply
+                self.trace("model", backend=self.backend_name, model=getattr(self.backend, "model", ""),
+                           tokens_in=reply.tokens_in, tokens_out=reply.tokens_out, estimated=reply.estimated,
+                           seconds=round(reply.latency_s, 2), stop=reply.stop_reason,
+                           tps=round(reply.tokens_out / reply.latency_s, 1) if reply.latency_s else 0)
+                return reply
             except BackendError as e:
+                self.trace("error", message=str(e)[:500], status=e.status,
+                           retry=bool(e.retryable and delays))
                 if not e.retryable or not delays:
                     raise
                 wait = delays.pop(0)
@@ -198,7 +212,12 @@ class Agent:
             if b["name"] == "powershell":
                 if isinstance(args.get("command"), str):
                     c.line("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
+                started = time.time()
                 out = tools.run_command(args)
+                code = re.search(r"\[exit (-?\d+)\]\s*$", out)
+                self.trace("tool", command=str(args.get("command"))[:2000], seconds=round(time.time() - started, 2),
+                           exit=int(code.group(1)) if code else None, out_chars=len(out),
+                           truncated="...[truncated " in out, background=args.get("background") is True)
                 c.line(out)
                 return out, None
             return f"[error: unknown tool {b['name']}]", None
@@ -207,13 +226,24 @@ class Agent:
 
     def _turn(self):
         c = self.console
+        steps = 0
+        empty_left = int(getattr(self.backend, "retry_empty", 0) or 0)
         while True:
+            if self.max_steps and steps >= self.max_steps:
+                c.line(f"[остановлено: {steps} обращений к модели за ход]")
+                self.save()
+                return
+            steps += 1
             reply = self._stream()
             c.end()
             self.usage["in"] += reply.tokens_in
             self.usage["out"] += reply.tokens_out
             self.usage["ctx"] = reply.tokens_in + reply.tokens_out
             if not reply.blocks:
+                if empty_left > 0:
+                    empty_left -= 1
+                    c.line("[пустой ответ модели, повторяю]")
+                    continue
                 c.line("[пустой ответ модели]")
                 self.save()
                 return

@@ -15,6 +15,16 @@ model = "claude-sonnet-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
 price = [3, 15]                  # $ за 1M токенов (вход, выход) - только для счётчика
 
+# [profile."qwen*"]              # настройки по маске имени модели, действуют на любом бэкенде
+# context = 32768
+# max_tokens = 8192
+# temperature = 0.2
+# think_tags = true              # показывать <think>...</think> как размышления
+# retry_empty = 1                # сколько раз повторить пустой ответ
+# price = [0, 0]
+# [profile."qwen*".extra]        # произвольные поля запроса к серверу
+# top_k = 20
+
 [alias]                          # свои сокращения слэш-команд
 q = "quit"
 m = "model"

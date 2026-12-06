@@ -6,7 +6,8 @@ import time
 import urllib.error
 import urllib.request
 
-from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
+from .base import (BackendError, Reply, ThinkSplitter, _noop, open_stream, parse_args, sse_events,
+                   truncated)
 
 
 def to_openai(system, messages):
@@ -43,6 +44,12 @@ class OpenAIBackend:
         self.timeout = timeout
         self.context = 0               # окно модели в токенах, 0 - неизвестно
         self.context_override = 0      # задано пользователем: побеждает значение сервера
+        self.temperature = None
+        self.think_tags = False
+        self.retry_empty = 0
+        self.max_tokens_field = "max_tokens"
+        self.cache = False
+        self.extra = {}
 
     def describe(self):
         return f"{self.model or '?'} @ {self.base_url}"
@@ -77,13 +84,17 @@ class OpenAIBackend:
 
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()
-        body = {"model": self.model, "max_tokens": self.max_tokens, "stream": True,
+        body = {"model": self.model, self.max_tokens_field: self.max_tokens, "stream": True,
                 "stream_options": {"include_usage": True},
                 "messages": to_openai(system, messages),
                 "tools": [{"type": "function", "function": {
                     "name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
                     for t in tools]}
+        if self.temperature is not None:
+            body["temperature"] = self.temperature
+        body.update(self.extra)
         text, calls = "", {}
+        splitter = ThinkSplitter(on_text, on_thinking) if self.think_tags else None
         tokens_in = tokens_out = 0
         stop, done = "", False
         with open_stream(self.base_url + "/chat/completions", self._headers(), body, self.timeout) as resp:
@@ -100,8 +111,11 @@ class OpenAIBackend:
                     if think:
                         on_thinking(think)
                     if d.get("content"):
-                        text += d["content"]
-                        on_text(d["content"])
+                        if splitter:
+                            splitter.feed(d["content"])
+                        else:
+                            text += d["content"]
+                            on_text(d["content"])
                     for tc in d.get("tool_calls") or []:
                         c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
                         c["id"] = tc.get("id") or c["id"]
@@ -111,7 +125,11 @@ class OpenAIBackend:
                     stop = ch.get("finish_reason") or stop
         if not (stop or done):            # ни finish_reason, ни [DONE]: поток оборван
             raise truncated()
-        if not tokens_in:  # сервер не прислал usage -> грубая оценка
+        if splitter:
+            splitter.finish()
+            text = splitter.text
+        estimated = not tokens_in
+        if estimated:  # сервер не прислал usage -> грубая оценка
             tokens_in = len(json.dumps(body["messages"], ensure_ascii=False)) // 3
             tokens_out = (len(text) + sum(len(c["args"]) for c in calls.values())) // 3
         blocks = [{"type": "text", "text": text}] if text else []
@@ -119,4 +137,4 @@ class OpenAIBackend:
             c = calls[i]
             blocks.append({"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"],
                            "input": parse_args(c["args"])})
-        return Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0)
+        return Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated)

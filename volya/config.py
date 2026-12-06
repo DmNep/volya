@@ -10,6 +10,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import profiles
+
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_URL = "https://api.anthropic.com"
 
@@ -28,6 +30,7 @@ class BackendSpec:
     api_key_env: str = ""
     price: tuple = (0.0, 0.0)      # $ за 1M токенов: вход, выход
     context: int = 0               # окно модели в токенах (0 - узнать у сервера или не показывать)
+    overrides: dict = field(default_factory=dict)   # поля профиля, заданные у бэкенда
 
 
 @dataclass
@@ -38,6 +41,7 @@ class Config:
     warnings: list = field(default_factory=list)
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
     autocompact: float = 0.0       # доля окна, при которой модель просят сделать reset
+    profiles: dict = field(default_factory=dict)    # [profile."маска"]
 
 
 def _price(value, fallback=(0.0, 0.0)):
@@ -77,7 +81,8 @@ def load(path: Path | None = None) -> Config:
         cfg.backends[name] = BackendSpec(
             name=name, kind=kind, model=spec.get("model", ""), base_url=spec.get("base_url", ""),
             api_key=spec.get("api_key", ""), api_key_env=spec.get("api_key_env", ""),
-            price=_price(spec.get("price"), env_price), context=int(spec.get("context", 0) or 0))
+            price=_price(spec.get("price"), env_price), context=int(spec.get("context", 0) or 0),
+            overrides={k: spec[k] for k in profiles.KEYS if k in spec})
     # встроенные бэкенды, если не переопределены
     cfg.backends.setdefault("anthropic", BackendSpec(
         "anthropic", "anthropic", model=os.environ.get("VOLYA_MODEL") or DEFAULT_ANTHROPIC_MODEL,
@@ -94,6 +99,11 @@ def load(path: Path | None = None) -> Config:
     if cfg.default not in cfg.backends:
         cfg.warnings.append(f"default = {cfg.default!r}: такого backend нет, беру anthropic")
         cfg.default = "anthropic"
+    for mask, values in (data.get("profile") or {}).items():
+        unknown = sorted(set(values) - set(profiles.KEYS) - {"price", "context"})
+        if unknown:
+            cfg.warnings.append(f"profile.{mask}: неизвестные поля {', '.join(unknown)}")
+        cfg.profiles[mask] = {k: v for k, v in values.items() if k not in unknown}
     cfg.undo = bool(data.get("undo", False))
     try:
         cfg.autocompact = float(data.get("autocompact", 0) or 0)
