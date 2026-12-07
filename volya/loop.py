@@ -5,13 +5,12 @@ import os
 import re
 import time
 
-from . import prompt, tools, trace
+from . import compact, prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
-from .shadow import ShadowError
+from .compact import COMPACT_PROMPT
+from .shadow import Shadow, ShadowError
 
-COMPACT_PROMPT = ("Context is getting full. Call the `reset` tool now with a summary of everything worth keeping: "
-                  "the task, decisions made, current state of the work, file paths, and what remains to do.")
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
 
 
@@ -28,7 +27,10 @@ class Agent:
         self.retry_delays = (1, 2, 4, 8)      # пауза перед каждым повтором временной ошибки
         self.sleep = time.sleep
         self.shadow = None                    # Shadow при включённом откате (--undo)
-        self.autocompact = 0.0                # доля окна, после которой модель просят сделать reset (0 - выключено)
+        self.autocompact = 0.0                # доля окна для просьбы сделать reset: 0 - выключено, None - авто
+        self.undo_wanted = False
+        self._refused_summary = False
+        self._save_failed = False
         self._compact_asked = False
         self.max_steps = 0                    # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.last_reply = None
@@ -50,6 +52,15 @@ class Agent:
     def context_ratio(self):
         mx = self.context_max
         return self.usage["ctx"] / mx if mx else 0.0
+
+    def threshold(self):
+        """Порог сжатия. Авто: оставить место под ответ, но не раньше половины окна и не позже 80%."""
+        if self.autocompact is not None:
+            return self.autocompact
+        window = self.context_max
+        if not window:
+            return 0.0
+        return max(0.5, min(0.8, 1 - int(getattr(self.backend, "max_tokens", 8192)) / window))
 
     def set_backend(self, backend, name, price):
         self.backend, self.backend_name, self.price = backend, name, price
@@ -73,8 +84,14 @@ class Agent:
         self.save()
 
     def save(self):
-        self.session.sync(self.messages, self.usage,
-                          {"backend": self.backend_name, "model": getattr(self.backend, "model", "")})
+        try:
+            self.session.sync(self.messages, self.usage,
+                              {"backend": self.backend_name, "model": getattr(self.backend, "model", "")})
+            self._save_failed = False
+        except OSError as e:
+            if not self._save_failed:             # одно сообщение, а не на каждый шаг
+                self._save_failed = True
+                self.console.line(f"[сессия не сохраняется: {e}]")
 
     # --- сессии -----------------------------------------------------------
     def _reset_state(self):
@@ -82,8 +99,6 @@ class Agent:
         self.usage.update({"in": 0, "out": 0, "ctx": 0})
         self._compact_asked = False
         self.t0 = time.time()
-        if self.shadow is not None:
-            self.shadow.stack.clear()
 
     def open_session(self, session):
         """Переключиться на существующую сессию. -> meta журнала."""
@@ -109,10 +124,13 @@ class Agent:
         if child.exists():
             raise FileExistsError(f"сессия {child.name} уже есть")
         self.save()
-        child.sync(self.messages, dict(self.usage),
-                   {"backend": self.backend_name, "model": getattr(self.backend, "model", ""),
-                    "forked_from": self.session.name})
-        self.session = child
+        parent, self.session = self.session, child
+        try:
+            child.sync(self.messages, dict(self.usage),
+                       {"backend": self.backend_name, "model": getattr(self.backend, "model", ""),
+                        "forked_from": parent.name})
+        except OSError as e:
+            self.console.line(f"[сессия не сохраняется: {e}]")
         return child
 
     # --- откат хода -------------------------------------------------------
@@ -120,13 +138,29 @@ class Agent:
         """Вернуть файлы и историю к состоянию до последнего хода. -> (текст запроса, создано, изменено)."""
         if self.shadow is None:
             raise ShadowError("откат выключен: запустите volya с флагом --undo")
+        self.shadow.bind(self.session.name)
         n, created, changed = self.shadow.restore_last()
-        text = ""
-        if n < len(self.messages) and isinstance(self.messages[n]["content"], str):
-            text = self.messages[n]["content"]
-        del self.messages[n:]
+        entry = self.shadow.last
+        if entry["history"] is not None:
+            self.messages = entry["history"]      # верно и после reset внутри откаченного хода
+        else:
+            del self.messages[n:]
+        self.usage["ctx"] = entry["ctx"]
         self.save()
-        return text, created, changed
+        return entry["text"], created, changed
+
+    def follow_cwd(self):
+        """Рабочая папка сменилась: откат должен смотреть в неё же."""
+        self.undo_wanted = self.undo_wanted or self.shadow is not None
+        if not self.undo_wanted:
+            return
+        reason = Shadow.unsuitable(os.getcwd())
+        if reason:
+            self.shadow = None
+            self.console.line(f"[откат выключен: {reason}]")
+        elif self.shadow is None or self.shadow.workdir != Shadow().workdir:
+            self.shadow = Shadow()
+            self.console.line("[откат теперь следит за этой папкой]")
 
     def repair(self):
         """После прерывания: убрать хвост, где tool_use остался без результата."""
@@ -143,7 +177,8 @@ class Agent:
         """Один запрос пользователя. Возвращает False, если ход закончился ошибкой или прерыванием."""
         if self.shadow is not None:
             try:
-                self.shadow.snapshot(len(self.messages))
+                self.shadow.bind(self.session.name)
+                self.shadow.snapshot(len(self.messages), list(self.messages), self.usage["ctx"], text)
             except ShadowError as e:
                 self.console.line(f"[откат выключен: {e}]")
                 self.shadow = None
@@ -157,7 +192,8 @@ class Agent:
             self.console.line("[прервано]")
         except ContextOverflow as e:
             self.console.end()
-            self.console.line(f"[контекст переполнен] {e}\n  Очистите историю: /clear (или начните с -c после ручного резюме).")
+            self.console.line(f"[контекст переполнен] {e}\n  Сжать не удалось. Начните заново (/new, прежняя сессия "
+                              "сохранится) или очистите историю (/clear); проверьте context в config.toml.")
         except BackendError as e:
             self.console.end()
             self.console.line(f"[ошибка] {e}")
@@ -167,20 +203,21 @@ class Agent:
 
     def _hint_if_full(self):
         """Ход закончился ответом, а окно почти заполнено: подсказываем пользователю про /compact."""
-        if self.autocompact and self.context_ratio() >= self.autocompact:
+        if self.threshold() and self.context_ratio() >= self.threshold():
             self.console.line(f"[контекст {int(self.context_ratio() * 100)}%: /compact освободит место]")
 
     def trace(self, kind, **fields):
         trace.write(self.session.name, kind, **fields)
 
-    def _stream(self):
+    def _stream(self, history=None):
         """Один вызов модели с повторами при временных ошибках (сеть, 429, 5xx, обрыв потока)."""
         c = self.console
         delays = list(self.retry_delays)
         total = len(delays)
         while True:
             try:
-                reply = self.backend.stream(prompt.build(os.getcwd()), self.messages, tools.TOOLS,
+                reply = self.backend.stream(prompt.build(os.getcwd()),
+                                            self.messages if history is None else history, tools.TOOLS,
                                             on_text=c.text, on_thinking=c.thinking)
                 self.last_reply = reply
                 self.trace("model", backend=self.backend_name, model=getattr(self.backend, "model", ""),
@@ -198,6 +235,38 @@ class Agent:
                 c.line(f"[повтор {total - len(delays)}/{total} через {wait}с: {e}]")
                 self.sleep(wait)
 
+    def _recover(self):
+        """Запрос не влез: модель пишет резюме по урезанной копии. Тот же большой запрос повторно не шлём."""
+        c = self.console
+        c.end()
+        c.line("[контекст переполнен: сжимаю историю]")
+        for level in compact.LEVELS:
+            copy = compact.shrink(self.messages, level) + [{"role": "user", "content": compact.OVERFLOW_PROMPT}]
+            try:
+                reply = self._stream(copy)
+            except ContextOverflow as e:
+                error = e
+                continue
+            c.end()
+            self.usage["in"] += reply.tokens_in
+            self.usage["out"] += reply.tokens_out
+            summary = next((b["input"].get("summary") for b in reply.blocks
+                            if b["type"] == "tool_use" and b["name"] == "reset"), None)
+            summary = summary or "".join(b.get("text", "") for b in reply.blocks if b["type"] == "text")
+            if not isinstance(summary, str) or not summary.strip() or \
+                    (level != compact.LEVELS[-1] and compact.damaged(summary, self.messages)):
+                error = ContextOverflow("модель не дала пригодного резюме")
+                continue
+            self._reset_to(summary, compact.last_step(self.messages))
+            self.usage["ctx"] = 0
+            self.save()
+            return
+        raise error
+
+    def _reset_to(self, summary, steps):
+        self._compact_asked = self._refused_summary = False
+        self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps)]
+
     def _run_tool(self, b):
         """Выполняет один вызов инструмента. Любая ошибка становится текстом для модели. -> (текст, резюме для reset)."""
         c = self.console
@@ -206,6 +275,12 @@ class Agent:
             if b["name"] == "reset":
                 summary = args.get("summary")
                 if isinstance(summary, str) and summary.strip():
+                    broken = compact.damaged(summary, self.messages[:-1])
+                    if broken and not self._refused_summary:      # отказываем один раз, пока история цела
+                        self._refused_summary = True
+                        c.line(f"[в резюме испорчен текст: {', '.join(broken)}; прошу переписать]")
+                        return ("[error: reset refused, the summary has damaged words: " + ", ".join(broken)
+                                + ". Take the exact words from the history or files and call reset again.]"), None
                     c.line("· reset context")
                     return "ok", summary
                 return "[error: reset needs a non-empty string argument `summary`]", None
@@ -228,13 +303,21 @@ class Agent:
         c = self.console
         steps = 0
         empty_left = int(getattr(self.backend, "retry_empty", 0) or 0)
+        recoveries = 0
         while True:
             if self.max_steps and steps >= self.max_steps:
                 c.line(f"[остановлено: {steps} обращений к модели за ход]")
                 self.save()
                 return
             steps += 1
-            reply = self._stream()
+            try:
+                reply = self._stream()
+            except ContextOverflow:
+                if recoveries >= 2 or len(self.messages) < 2:    # сжимать нечего или сжатие не помогает
+                    raise
+                recoveries += 1
+                self._recover()
+                continue
             c.end()
             self.usage["in"] += reply.tokens_in
             self.usage["out"] += reply.tokens_out
@@ -268,15 +351,21 @@ class Agent:
                 self._hint_if_full()
                 self.save()
                 return
-            if reset_to is None and self.autocompact and results and not self._compact_asked \
-                    and self.context_ratio() >= self.autocompact:
+            full = self.threshold()
+            # счётчик сервера не знает о только что полученном выводе: оцениваем его (3 символа на токен)
+            fresh = max(0, sum(len(r["content"]) for r in results) - 1000) // 3
+            filled = self.context_ratio() + (fresh / self.context_max if self.context_max else 0)
+            if reset_to is None and full and not self._compact_asked and filled >= full:
                 self._compact_asked = True
-                results[-1]["content"] += (f"\n[volya: context is {int(self.context_ratio() * 100)}% full. "
+                results[-1]["content"] += (f"\n[volya: context is {min(99, int(filled * 100))}% full. "
                                            "Call `reset` now with a summary of everything worth keeping.]")
+                full = 0.0                                  # дать модели ход на reset
             if reset_to is not None:
-                self._compact_asked = False
-                self.messages = [{"role": "user", "content": "Summary of prior work:\n" + reset_to
-                                  + "\n\nContinue the task."}]
+                # вывод команд из того же ответа и прошлый шаг переживают reset дословно
+                kept = compact.last_step(self.messages[:-1]) + compact.steps_of(reply.blocks, results, 6000)
+                self._reset_to(reset_to, kept)
             else:
                 self.messages.append({"role": "user", "content": results})
+                if full and filled >= max(0.9, full + 0.1):
+                    self.messages = compact.trim_old(self.messages)     # модель не послушалась, окно почти полно
             self.save()

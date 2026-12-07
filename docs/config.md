@@ -5,7 +5,7 @@
 ```toml
 default = "strata"               # бэкенд без -b
 undo = false                     # откат хода, то же что --undo
-autocompact = 0.0                # 0.8 - просить reset при заполнении окна на 80%
+# autocompact = 0.8              # порог сжатия; без строки - авто, 0 - выключено
 
 [backend.strata]
 kind = "openai"                  # openai (любой совместимый сервер) или anthropic

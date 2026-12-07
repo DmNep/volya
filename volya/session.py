@@ -19,6 +19,8 @@ from . import config
 
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
+_DEVICE = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)\s*(\.|$)", re.I)   # имена устройств Windows
+
 
 def sessions_dir() -> Path:
     return config.home() / "sessions"
@@ -27,6 +29,8 @@ def sessions_dir() -> Path:
 def clean_name(name):
     """Имя файла сессии: без символов, запрещённых в Windows."""
     name = _BAD.sub("_", name.strip()).strip(". ")
+    if _DEVICE.match(name):
+        name = "_" + name
     return name[:80]
 
 
@@ -63,6 +67,7 @@ class Session:
         self._persisted = []        # сообщения, уже лежащие в журнале (сравниваем по идентичности)
         self._usage = None
         self._meta = None
+        self._torn = False
 
     def exists(self):
         return self.path.exists()
@@ -71,29 +76,34 @@ class Session:
     def sync(self, messages, usage, meta=None):
         """Дописывает в журнал то, что изменилось с прошлого раза."""
         events = []
+        meta_now, usage_now = self._meta, self._usage
         new_meta = {**(self._meta or {}), "cwd": os.getcwd(), **(meta or {})}
         if self._meta is None or any(self._meta.get(k) != v for k, v in new_meta.items() if k != "created"):
             new_meta["created"] = (self._meta or {}).get("created") or time.strftime("%Y-%m-%d %H:%M:%S")
             events.append({"t": "meta", **new_meta})
-            self._meta = new_meta
+            meta_now = new_meta
         p = 0
         while p < len(self._persisted) and p < len(messages) and self._persisted[p] is messages[p]:
             p += 1
         if p < len(self._persisted):
             events.append({"t": "truncate", "n": p})
-            del self._persisted[p:]
-        for m in messages[p:]:
-            events.append({"t": "msg", "m": m})
-            self._persisted.append(m)
+        events += [{"t": "msg", "m": m} for m in messages[p:]]
         if usage != self._usage:
             events.append({"t": "usage", **usage})
-            self._usage = dict(usage)
+            usage_now = dict(usage)
         if not events:
             return
+        data = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
-            f.flush()
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(("\n" if self._torn else "") + data)
+                f.flush()
+        except OSError:
+            self._torn = True           # могла остаться половина строки; состояние не двигаем, запишем снова
+            raise
+        self._torn = False
+        self._meta, self._usage, self._persisted = meta_now, usage_now, list(messages)
 
     # --- чтение -----------------------------------------------------------
     def load(self):

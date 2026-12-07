@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import copy
+import http.client
+import json
 import time
+import urllib.parse
+import urllib.request
 
 from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
 
@@ -16,7 +20,7 @@ class AnthropicBackend:
         self.base_url = base_url.rstrip("/")
         self.max_tokens = max_tokens
         self.timeout = timeout
-        self.context = 200000          # окно по умолчанию; точное значение задаётся в config.toml (context = ...)
+        self.context = 0               # из config.toml или от API; выдуманного значения по умолчанию нет
         self.cache = True              # cache_control на системный промпт и последнее сообщение
         self.temperature = None
         self.think_tags = False
@@ -30,6 +34,18 @@ class AnthropicBackend:
     def prepare(self):
         if not self.api_key:
             raise BackendError("не задан ANTHROPIC_API_KEY")
+        if not self.context:
+            self.context = self._window()
+
+    def _window(self):
+        """max_input_tokens из Models API; 0, если узнать не вышло (это не ошибка)."""
+        req = urllib.request.Request(f"{self.base_url}/v1/models/{urllib.parse.quote(self.model)}",
+                                     headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return int(json.load(r).get("max_input_tokens") or 0)
+        except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+            return 0
 
     @staticmethod
     def _with_cache_mark(messages):

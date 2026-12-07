@@ -128,6 +128,13 @@ def _cwd(app, args):
             app.console.line(f"[ошибка] {e}")
             return
     app.console.line(os.getcwd())
+    if args:
+        app.agent.follow_cwd()
+
+
+def warn_other_folder(console, meta):
+    if meta.get("cwd") and os.path.normcase(meta["cwd"]) != os.path.normcase(os.getcwd()):
+        console.line(f"[создана в папке {meta['cwd']}, сейчас вы в {os.getcwd()}; перейти: /cwd]")
 
 
 # --- сессии, откат, контекст, навыки ------------------------------------
@@ -170,8 +177,7 @@ def _session(app, args):
         return
     meta = a.open_session(target)
     c.line(f"[сессия {target.name}: {len(a.messages)} сообщений]")
-    if meta.get("cwd") and os.path.normcase(meta["cwd"]) != os.path.normcase(os.getcwd()):
-        c.line(f"[создана в папке {meta['cwd']}, сейчас вы в {os.getcwd()}; перейти: /cwd]")
+    warn_other_folder(c, meta)
 
 
 @command("new", "начать новую сессию: /new [имя]")

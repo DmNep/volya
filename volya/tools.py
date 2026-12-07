@@ -20,7 +20,8 @@ TOOLS = [
          "background": {"type": "boolean", "description": "start detached and return immediately"}},
          "required": ["command"]}},
     {"name": "reset",
-     "description": "Replace the whole conversation history with a summary you write. Use to free context.",
+     "description": ("Replace the whole conversation history with a summary you write. Use to free context. "
+                     "Write it in the user's language; copy names, paths and identifiers exactly."),
      "input_schema": {"type": "object", "properties": {"summary": {"type": "string"}},
                       "required": ["summary"]}},
 ]

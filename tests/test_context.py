@@ -56,7 +56,7 @@ class WindowDiscoveryTests(Base):
         self.assertEqual(be.context, 0)
 
     def test_anthropic_default_and_config_window(self):
-        self.assertEqual(AnthropicBackend("m", "k").context, 200000)
+        self.assertEqual(AnthropicBackend("m", "k").context, 0)          # неизвестно, а не выдумано
         be = make(BackendSpec("a", "anthropic", model="m", api_key="k", context=1000000))
         self.assertEqual(be.context, 1000000)
 

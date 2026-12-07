@@ -1,7 +1,7 @@
 # Скопируйте в ~/.volya/config.toml (C:\Users\<вы>\.volya\config.toml) и поправьте.
 default = "strata"
 # undo = true                    # откат хода (/undo): снимок папки перед каждым ходом
-# autocompact = 0.8              # просить модель сделать reset при заполнении окна на 80%
+# autocompact = 0.8              # порог сжатия контекста; без строки - авто, 0 - выключено
 
 [backend.strata]                 # локальная модель через любой OpenAI-совместимый сервер
 kind = "openai"

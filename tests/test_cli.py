@@ -54,6 +54,33 @@ class FirstRunTests(CliBase):
         self.assertEqual((cfg.default, cfg.warnings), ("s", []))
 
 
+class VersionTests(CliBase):
+    def test_short_and_long_flag(self):
+        for flag in ("-v", "--version"):
+            buf = io.StringIO()
+            with redirect_stdout(buf), self.assertRaises(SystemExit) as stop:
+                cli.main([flag])
+            self.assertEqual((stop.exception.code, buf.getvalue().strip()), (0, f"volya {cli.__version__}"))
+
+
+class TitleTests(CliBase):
+    def test_title_set_while_interactive_and_restored(self):
+        seen = []
+        with mock.patch.object(cli, "get_title", return_value="прежний"), \
+                mock.patch.object(cli, "set_title", side_effect=seen.append):
+            code, _ = self.main(stdin="/q\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, ["Volya - " + os.path.basename(os.getcwd()), "прежний"])
+
+    def test_one_shot_leaves_title_alone(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        with mock.patch.object(cli, "set_title", side_effect=AssertionError):
+            self.assertEqual(self.main("-p", "x")[0], 0)
+
+    def test_drive_root(self):
+        self.assertEqual(cli.window_title("C:\\"), "Volya - C:\\")
+
+
 class SessionFlagsTests(CliBase):
     def test_named_session_created_and_continued(self):
         self.srv.replies += [fs.openai_text("первый ответ"), fs.openai_text("второй ответ")]

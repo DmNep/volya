@@ -12,7 +12,9 @@ from ctypes import wintypes as w
 from . import config
 
 # UTF-8 на выходе, без индикаторов прогресса, stdin закрыт (интерактивные команды не вешают агента)
-PREFIX = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; "
+PREFIX = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+          "$OutputEncoding=New-Object Text.UTF8Encoding $false; "      # иначе pipe в программу даёт ??????
+          "$ProgressPreference='SilentlyContinue'; ")
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_NO_WINDOW = 0x08000000

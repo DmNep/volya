@@ -40,7 +40,7 @@ class Config:
     aliases: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
-    autocompact: float = 0.0       # доля окна, при которой модель просят сделать reset
+    autocompact: float | None = None   # доля окна для просьбы сделать reset (None - авто, 0 - выключено)
     profiles: dict = field(default_factory=dict)    # [profile."маска"]
 
 
@@ -105,13 +105,15 @@ def load(path: Path | None = None) -> Config:
             cfg.warnings.append(f"profile.{mask}: неизвестные поля {', '.join(unknown)}")
         cfg.profiles[mask] = {k: v for k, v in values.items() if k not in unknown}
     cfg.undo = bool(data.get("undo", False))
-    try:
-        cfg.autocompact = float(data.get("autocompact", 0) or 0)
-    except (TypeError, ValueError):
-        cfg.warnings.append("autocompact: нужно число от 0 до 1")
-    if not 0 <= cfg.autocompact < 1:
-        cfg.warnings.append("autocompact должен быть в диапазоне от 0 до 1 (например 0.8), выключаю")
-        cfg.autocompact = 0.0
+    if "autocompact" in data:
+        try:
+            cfg.autocompact = float(data["autocompact"] or 0)
+        except (TypeError, ValueError):
+            cfg.warnings.append("autocompact: нужно число от 0 до 1")
+            cfg.autocompact = 0.0
+        if not 0 <= cfg.autocompact < 1:
+            cfg.warnings.append("autocompact должен быть в диапазоне от 0 до 1 (например 0.8), выключаю")
+            cfg.autocompact = 0.0
     aliases = data.get("alias") or {}
     cfg.aliases = {str(k).lower(): str(v) for k, v in aliases.items()}
     return cfg

@@ -12,7 +12,7 @@ from .lineedit import Reader, read_message
 from .loop import Agent
 from .session import Session
 from .shadow import Shadow
-from .ui import Console
+from .ui import Console, get_title, set_title, window_title
 
 
 HINT = """
@@ -54,8 +54,8 @@ class App:
         flags = []
         if a.shadow is not None:
             flags.append("undo")
-        if a.autocompact:
-            flags.append(f"autocompact {int(a.autocompact * 100)}%")
+        if a.threshold():
+            flags.append(f"autocompact {int(a.threshold() * 100)}%")
         extra = " | " + ", ".join(flags) if flags else ""
         self.console.line(f"[{a.backend_name}: {a.backend.describe()} | сессия {a.session.name}{extra}]")
 
@@ -81,6 +81,11 @@ class App:
             a.backend.model = arg
             spec = self.cfg.backends.get(a.backend_name)
             if spec is not None:
+                a.backend.context = spec.context          # окно прежней модели к новой не относится
+                try:
+                    a.backend.prepare()
+                except BackendError as e:
+                    c.line(f"[ошибка] {e}")
                 _, a.price = profiles.apply(a.backend, spec, self.cfg)
             c.line(f"[модель: {arg}]")
 
@@ -144,7 +149,7 @@ def parse(argv):
     p.add_argument("--probe", action="store_true", help="проверить сервер выбранного бэкенда и выйти")
     p.add_argument("-b", "--backend", help="имя бэкенда из config.toml")
     p.add_argument("-m", "--model", help="id модели")
-    p.add_argument("--version", action="version", version=f"volya {__version__}")
+    p.add_argument("-v", "--version", action="version", version=f"volya {__version__}")
     return p.parse_args(argv)
 
 
@@ -190,10 +195,12 @@ def main(argv=None):
             console.line(f"[откат не включён: {reason}]")
         else:
             agent.shadow = Shadow()
+        agent.undo_wanted = True
     if session.exists():
-        messages, usage, _ = session.load()
+        messages, usage, meta = session.load()
         agent.restore(messages, usage)
         console.line(f"[продолжаю {session.name}: {len(messages)} сообщений]")
+        commands.warn_other_folder(console, meta)
     app = App(cfg, agent, console)
     app.banner()
 
@@ -202,8 +209,18 @@ def main(argv=None):
         console.line(agent.meter())
         return 0 if ok else 1
 
+    old_title = get_title()
+    try:
+        return interact(app)
+    finally:
+        set_title(old_title)
+
+
+def interact(app):
+    agent, console = app.agent, app.console
     reader = Reader(config.home() / "history", app.complete)
     while True:
+        set_title(window_title(os.getcwd()))     # папка могла смениться, запущенная программа - перебить подпись
         console.write("\n")
         try:
             text = read_message(reader)
