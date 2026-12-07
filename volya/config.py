@@ -10,7 +10,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import profiles
+from . import i18n, profiles
+from .i18n import t
 
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_URL = "https://api.anthropic.com"
@@ -66,17 +67,22 @@ def _env_price():
 def load(path: Path | None = None) -> Config:
     cfg = Config()
     path = path or home() / "config.toml"
-    data = {}
+    data, failure = {}, None
     if path.exists():
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # Блокнот и PowerShell 5.1 ставят BOM
         except (OSError, tomllib.TOMLDecodeError) as e:
-            cfg.warnings.append(f"config.toml не прочитан: {e}")
+            failure = e
+    unknown_lang = i18n.setup(data.get("lang", ""))      # язык нужен уже для предупреждений ниже
+    if failure is not None:
+        cfg.warnings.append(t("config.unreadable", error=failure))
+    if unknown_lang:
+        cfg.warnings.append(t("config.lang", value=unknown_lang))
     env_price = _env_price()
     for name, spec in (data.get("backend") or {}).items():
         kind = spec.get("kind", "")
         if kind not in ("anthropic", "openai"):
-            cfg.warnings.append(f"backend.{name}: неизвестный kind {kind!r} (нужен anthropic или openai)")
+            cfg.warnings.append(t("config.kind", name=name, kind=kind))
             continue
         cfg.backends[name] = BackendSpec(
             name=name, kind=kind, model=spec.get("model", ""), base_url=spec.get("base_url", ""),
@@ -97,22 +103,22 @@ def load(path: Path | None = None) -> Config:
     else:
         cfg.default = data.get("default") or "anthropic"
     if cfg.default not in cfg.backends:
-        cfg.warnings.append(f"default = {cfg.default!r}: такого backend нет, беру anthropic")
+        cfg.warnings.append(t("config.default", name=cfg.default))
         cfg.default = "anthropic"
     for mask, values in (data.get("profile") or {}).items():
         unknown = sorted(set(values) - set(profiles.KEYS) - {"price", "context"})
         if unknown:
-            cfg.warnings.append(f"profile.{mask}: неизвестные поля {', '.join(unknown)}")
+            cfg.warnings.append(t("config.profile", mask=mask, names=', '.join(unknown)))
         cfg.profiles[mask] = {k: v for k, v in values.items() if k not in unknown}
     cfg.undo = bool(data.get("undo", False))
     if "autocompact" in data:
         try:
             cfg.autocompact = float(data["autocompact"] or 0)
         except (TypeError, ValueError):
-            cfg.warnings.append("autocompact: нужно число от 0 до 1")
+            cfg.warnings.append(t("config.autocompact_type"))
             cfg.autocompact = 0.0
         if not 0 <= cfg.autocompact < 1:
-            cfg.warnings.append("autocompact должен быть в диапазоне от 0 до 1 (например 0.8), выключаю")
+            cfg.warnings.append(t("config.autocompact_range"))
             cfg.autocompact = 0.0
     aliases = data.get("alias") or {}
     cfg.aliases = {str(k).lower(): str(v) for k, v in aliases.items()}

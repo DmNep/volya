@@ -8,6 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from ..i18n import t
 from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
 
 
@@ -33,7 +34,7 @@ class AnthropicBackend:
 
     def prepare(self):
         if not self.api_key:
-            raise BackendError("не задан ANTHROPIC_API_KEY")
+            raise BackendError(t("backend.no_key"))
         if not self.context:
             self.context = self._window()
 

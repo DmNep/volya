@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from ..i18n import t
+
 
 class BackendError(Exception):
     """Ошибка бэкенда. Ядро показывает её пользователю и не падает."""
@@ -36,7 +38,7 @@ class Reply:
 
 
 def truncated():
-    return BackendError("поток ответа оборван до завершения", retryable=True)
+    return BackendError(t("backend.cut"), retryable=True)
 
 
 def _noop(_s):
@@ -55,9 +57,9 @@ def open_stream(url, headers, body, timeout):
         raise BackendError(f"HTTP {e.code}: {detail}", status=e.code,
                            retryable=e.code in (408, 409, 429) or e.code >= 500) from None
     except urllib.error.URLError as e:
-        raise BackendError(f"сервер недоступен ({url}): {e.reason}", retryable=True) from None
+        raise BackendError(t("backend.unreachable", url=url, reason=e.reason), retryable=True) from None
     except OSError as e:
-        raise BackendError(f"сетевая ошибка ({url}): {e}", retryable=True) from None
+        raise BackendError(t("backend.network", url=url, error=e), retryable=True) from None
 
 
 def sse_events(resp):
@@ -79,7 +81,7 @@ def sse_events(resp):
             except ValueError:
                 continue
     except (OSError, http.client.HTTPException) as e:
-        raise BackendError(f"обрыв потока: {e}", retryable=True) from None
+        raise BackendError(t("backend.broken", error=e), retryable=True) from None
 
 
 def _safe_repair(raw):

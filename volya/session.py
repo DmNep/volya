@@ -15,6 +15,8 @@ import re
 import time
 from pathlib import Path
 
+from .i18n import t
+
 from . import config
 
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -130,7 +132,7 @@ class Session:
         """Новая сессия с копией текущего состояния (журнал родителя не трогается)."""
         child = Session(new_name)
         if child.exists():
-            raise FileExistsError(f"сессия {child.name} уже есть")
+            raise FileExistsError(t("session.exists", name=child.name))
         messages, usage, meta = self.load() if self.exists() else ([], {}, {})
         meta = {k: v for k, v in meta.items() if k in ("backend", "model")}
         meta["forked_from"] = self.name

@@ -7,6 +7,8 @@ from __future__ import annotations
 import os
 import re
 
+from .i18n import t
+
 REGISTRY = {}       # имя -> (функция, краткое описание)
 BUILTIN_ALIASES = {"exit": "quit", "q": "quit", "h": "help", "?": "help"}
 NAME_RE = re.compile(r"^[\w?-]+$")
@@ -16,9 +18,9 @@ class Quit(Exception):
     """Команда просит завершить программу."""
 
 
-def command(name, summary):
+def command(name):
     def deco(fn):
-        REGISTRY[name] = (fn, summary)
+        REGISTRY[name] = (fn, "cmd." + name)      # описание переводится при показе
         return fn
     return deco
 
@@ -29,11 +31,11 @@ def check_aliases(aliases):
     for key, value in aliases.items():
         target = value.split(None, 1)[0] if value.split() else ""
         if not NAME_RE.match(key):
-            warnings.append(f"алиас {key!r}: недопустимое имя")
+            warnings.append(t("alias.bad_name", key=key))
         elif key in REGISTRY:
-            warnings.append(f"алиас {key!r} перекрывает настоящую команду, пропущен")
+            warnings.append(t("alias.shadows", key=key))
         elif target not in REGISTRY:
-            warnings.append(f"алиас {key!r} -> {value!r}: нет команды {target!r} (алиас на алиас не поддерживается)")
+            warnings.append(t("alias.no_target", key=key, value=value, target=target))
         else:
             good[key] = value
     return good, warnings
@@ -53,8 +55,8 @@ def resolve(word, aliases):
     if len(found) == 1:
         return found[0], "", ""
     if len(found) > 1:
-        return "", "", f"/{word}: подходит несколько команд: " + ", ".join("/" + n for n in found)
-    return "", "", f"неизвестная команда /{word} (список: /help)"
+        return "", "", t("cmd.ambiguous", word=word, names=", ".join("/" + n for n in found))
+    return "", "", t("cmd.unknown", word=word)
 
 
 def candidates(prefix, aliases):
@@ -84,48 +86,48 @@ def dispatch(app, text):
 
 # --- команды ------------------------------------------------------------
 
-@command("quit", "выйти (сессия уже сохранена)")
+@command("quit")
 def _quit(app, args):
     raise Quit
 
 
-@command("help", "список команд")
+@command("help")
 def _help(app, args):
     c = app.console
     for name in sorted(REGISTRY):
-        c.line(f"  /{name:<8} {REGISTRY[name][1]}")
+        c.line(f"  /{name:<8} {t(REGISTRY[name][1])}")
     shown = {**{k: v for k, v in BUILTIN_ALIASES.items()}, **app.aliases}
     if shown:
-        c.line("  алиасы: " + ", ".join(f"/{k} = /{v}" for k, v in sorted(shown.items())))
-    c.line("  Shift+Enter - новая строка, Enter - отправить, \"\"\" - блок текста, Tab - дополнить команду")
+        c.line(t("help.aliases", names=", ".join(f"/{k} = /{v}" for k, v in sorted(shown.items()))))
+    c.line(t("help.keys"))
 
 
-@command("model", "показать или сменить модель/бэкенд: /model [бэкенд | id модели]")
+@command("model")
 def _model(app, args):
     app.set_model(args)
 
 
-@command("meter", "подробный счётчик контекста, токенов и стоимости")
+@command("meter")
 def _meter(app, args):
     a = app.agent
     r = a.last_reply
-    speed = f" | последний ответ {r.tokens_out / r.latency_s:.1f} ток/с" if r and r.latency_s else ""
-    app.console.line(a.meter().strip() + f"\n[сообщений в истории: {len(a.messages)} | сессия: {a.session.name}{speed}]")
+    speed = t("meter.speed", tps=r.tokens_out / r.latency_s) if r and r.latency_s else ""
+    app.console.line(a.meter().strip() + "\n" + t("meter.history", n=len(a.messages), session=a.session.name, speed=speed))
 
 
-@command("clear", "очистить историю диалога")
+@command("clear")
 def _clear(app, args):
     app.agent.clear()
-    app.console.line("[история очищена]")
+    app.console.line(t("clear.done"))
 
 
-@command("cwd", "показать или сменить рабочую папку: /cwd [путь]")
+@command("cwd")
 def _cwd(app, args):
     if args:
         try:
             os.chdir(os.path.expanduser(args.strip('"')))
         except OSError as e:
-            app.console.line(f"[ошибка] {e}")
+            app.console.line(t("error", error=e))
             return
     app.console.line(os.getcwd())
     if args:
@@ -134,7 +136,7 @@ def _cwd(app, args):
 
 def warn_other_folder(console, meta):
     if meta.get("cwd") and os.path.normcase(meta["cwd"]) != os.path.normcase(os.getcwd()):
-        console.line(f"[создана в папке {meta['cwd']}, сейчас вы в {os.getcwd()}; перейти: /cwd]")
+        console.line(t("cwd.other", then=meta['cwd'], now=os.getcwd()))
 
 
 # --- сессии, откат, контекст, навыки ------------------------------------
@@ -142,27 +144,27 @@ def warn_other_folder(console, meta):
 def _age(mtime):
     import time
     d = max(0, int(time.time() - mtime))
-    for size, unit in ((86400, "д"), (3600, "ч"), (60, "мин")):
+    for size, unit in ((86400, "days"), (3600, "hours"), (60, "minutes")):
         if d >= size:
-            return f"{d // size} {unit} назад"
-    return "только что"
+            return t(f"age.{unit}", n=d // size)
+    return t("age.now")
 
 
-@command("session", "список сессий или переход: /session [номер | имя]")
+@command("session")
 def _session(app, args):
     from .session import Session
     c, a = app.console, app.agent
     sessions = Session.all()
     if not args:
         if not sessions:
-            c.line("сохранённых сессий нет")
+            c.line(t("session.no_saved"))
         for i, s in enumerate(sessions[:15], 1):
             try:
                 info = s.info()
             except OSError:
                 continue
             mark = "*" if s.name == a.session.name else " "
-            c.line(f" {mark}{i:>2}. {info['name']:<20} {info['messages']:>4} сообщ.  {_age(info['mtime']):<14} "
+            c.line(f" {mark}{i:>2}. {info['name']:<20} {t('session.row_count', n=info['messages'])}  {_age(info['mtime']):<14} "
                    f"{info['model'][:24]:<24} {info['preview']}")
         return
     target = None
@@ -173,47 +175,47 @@ def _session(app, args):
         if wanted.exists():
             target = wanted
     if target is None:
-        c.line(f"нет сессии {args!r} (список: /session)")
+        c.line(t("session.none_such", name=args, how="/session"))
         return
     meta = a.open_session(target)
-    c.line(f"[сессия {target.name}: {len(a.messages)} сообщений]")
+    c.line(t("session.opened", name=target.name, n=len(a.messages)))
     warn_other_folder(c, meta)
 
 
-@command("new", "начать новую сессию: /new [имя]")
+@command("new")
 def _new(app, args):
     try:
         app.agent.new_session(args or None)
     except FileExistsError as e:
-        app.console.line(f"[ошибка] {e}")
+        app.console.line(t("error", error=e))
         return
-    app.console.line(f"[новая сессия {app.agent.session.name}]")
+    app.console.line(t("session.new", name=app.agent.session.name))
 
 
-@command("fork", "скопировать текущую сессию и работать в копии: /fork [имя]")
+@command("fork")
 def _fork(app, args):
     try:
         child = app.agent.fork_session(args or None)
     except FileExistsError as e:
-        app.console.line(f"[ошибка] {e}")
+        app.console.line(t("error", error=e))
         return
-    app.console.line(f"[копия {child.name}: {len(app.agent.messages)} сообщений]")
+    app.console.line(t("session.forked", name=child.name, n=len(app.agent.messages)))
 
 
-@command("undo", "откатить последний ход: файлы и историю (нужен флаг --undo)")
+@command("undo")
 def _undo(app, args):
     from .shadow import ShadowError
     try:
         text, created, changed = app.agent.undo_turn()
     except ShadowError as e:
-        app.console.line(f"[ошибка] {e}")
+        app.console.line(t("error", error=e))
         return
-    app.console.line(f"[откат: удалено новых файлов {created}, восстановлено изменённых {changed}]")
+    app.console.line(t("undo.done", created=created, changed=changed))
     if text:
-        app.console.line("запрос был: " + " ".join(text.split())[:200])
+        app.console.line(t("undo.request", text=" ".join(text.split())[:200]))
 
 
-@command("compact", "попросить модель сделать резюме и сбросить контекст (reset)")
+@command("compact")
 def _compact(app, args):
     from .loop import COMPACT_PROMPT
     before = len(app.agent.messages)
@@ -223,28 +225,28 @@ def _compact(app, args):
             b.get("type") == "tool_use" and b.get("name") == "reset"
             for m in app.agent.messages[before:] if m["role"] == "assistant" and isinstance(m["content"], list)
             for b in m["content"]):
-        app.console.line("[модель не вызвала reset; история не сжата]")
+        app.console.line(t("compact.not_called"))
 
 
-@command("trace", "где лежат трассировка и файл сессии")
+@command("trace")
 def _trace(app, args):
     from . import trace
     a = app.agent
-    app.console.line(f"трассировка: {trace.path_for(a.session.name)}")
-    app.console.line(f"сессия:      {a.session.path}")
+    app.console.line(t("trace.trace", path=trace.path_for(a.session.name)))
+    app.console.line(t("trace.session", path=a.session.path))
 
 
-@command("probe", "проверить подключённый сервер: инструменты, кириллица, usage, окно, скорость")
+@command("probe")
 def _probe(app, args):
     from . import probe
     probe.run(app.agent.backend, app.console.line)
 
 
-@command("skills", "список навыков (markdown-инструкции для модели)")
+@command("skills")
 def _skills(app, args):
     from . import skills
     found = skills.find(os.getcwd())
     if not found:
-        app.console.line("навыков нет. Положите .md в ~/.volya/skills/ или .volya/skills/ проекта")
+        app.console.line(t("skills.none"))
     for s in found:
-        app.console.line(f"  {s.name:<18} {s.description[:70]}  [{'проект' if s.project else 'общий'}] {s.path}")
+        app.console.line(f"  {s.name:<18} {s.description[:70]}  [{t('skills.project' if s.project else 'skills.global')}] {s.path}")

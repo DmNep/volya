@@ -105,7 +105,7 @@ class SessionFlagsTests(CliBase):
         self.assertEqual(len(self.srv.requests), 1)               # --list не ходит к модели
 
     def test_list_empty(self):
-        self.assertIn("сохранённых сессий нет", self.main("--list")[1])
+        self.assertIn("нет сохранённых сессий", self.main("--list")[1])
 
     def test_continue_last(self):
         self.srv.replies += [fs.openai_text("a"), fs.openai_text("b")]

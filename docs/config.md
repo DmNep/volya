@@ -5,6 +5,7 @@
 ```toml
 default = "strata"               # бэкенд без -b
 undo = false                     # откат хода, то же что --undo
+# lang = "en"                    # язык сообщений: en, ru, auto (по умолчанию язык Windows)
 # autocompact = 0.8              # порог сжатия; без строки - авто, 0 - выключено
 
 [backend.strata]
@@ -46,6 +47,7 @@ ds = "model strata"              # /ds == /model strata
 | `VOLYA_MODEL` | модель |
 | `VOLYA_CONTEXT` | окно в токенах для бэкенда `local` |
 | `VOLYA_PRICE` | `вход,выход` в $ за 1M токенов |
+| `VOLYA_LANG` | язык сообщений `en` или `ru`, важнее `lang` из конфига |
 | `VOLYA_HOME` | каталог состояния вместо `~/.volya` |
 
 ## Алиасы

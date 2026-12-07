@@ -8,6 +8,7 @@ import sys
 from . import __version__, commands, config, probe, profiles
 from .backends import BackendError, make
 from .commands import Quit
+from .i18n import t
 from .lineedit import Reader, read_message
 from .loop import Agent
 from .session import Session
@@ -15,26 +16,12 @@ from .shadow import Shadow
 from .ui import Console, get_title, set_title, window_title
 
 
-HINT = """
-Volya нужна модель. Выберите любой путь и запустите volya снова (строки для PowerShell).
-
-Локальная модель, ключ не нужен (LM Studio, Ollama, llama.cpp и любой OpenAI-совместимый сервер):
-  $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # адрес вашего сервера
-
-Облако Anthropic, нужен ключ API (platform.claude.com):
-  $env:ANTHROPIC_API_KEY = "sk-ant-..."
-
-Переменные действуют в текущем окне. Чтобы не задавать их каждый раз, опишите бэкенд в
-{path}
-Пример: https://github.com/DmNep/volya/blob/master/docs/config.md"""
-
-
 def report_backend_error(console, spec, error):
     """Ошибка подключения; без ключа Anthropic (обычно это первый запуск) добавляет, что делать."""
-    console.line(f"[ошибка] {error}")
+    console.line(t("error", error=error))
     key = spec.api_key or os.environ.get(spec.api_key_env or "ANTHROPIC_API_KEY", "")
     if spec.kind == "anthropic" and not key:
-        console.line(HINT.format(path=config.home() / "config.toml"))
+        console.line(t("hint", path=config.home() / "config.toml"))
 
 
 class App:
@@ -57,14 +44,14 @@ class App:
         if a.threshold():
             flags.append(f"autocompact {int(a.threshold() * 100)}%")
         extra = " | " + ", ".join(flags) if flags else ""
-        self.console.line(f"[{a.backend_name}: {a.backend.describe()} | сессия {a.session.name}{extra}]")
+        self.console.line(t("banner", backend=a.backend_name, model=a.backend.describe(), session=a.session.name, extra=extra))
 
     def set_model(self, arg):
         a, c = self.agent, self.console
         arg = arg.strip()
         if not arg:
-            c.line(f"текущий: {a.backend_name} ({a.backend.describe()})")
-            c.line("бэкенды: " + ", ".join(sorted(self.cfg.backends)))
+            c.line(t("model.current", backend=a.backend_name, model=a.backend.describe()))
+            c.line(t("model.backends", names=", ".join(sorted(self.cfg.backends))))
             return
         if arg in self.cfg.backends:
             spec = self.cfg.backends[arg]
@@ -72,7 +59,7 @@ class App:
                 backend = make(spec)
                 backend.prepare()
             except BackendError as e:
-                c.line(f"[ошибка] {e}")
+                c.line(t("error", error=e))
                 return
             _, price = profiles.apply(backend, spec, self.cfg)
             a.set_backend(backend, arg, price)
@@ -85,9 +72,9 @@ class App:
                 try:
                     a.backend.prepare()
                 except BackendError as e:
-                    c.line(f"[ошибка] {e}")
+                    c.line(t("error", error=e))
                 _, a.price = profiles.apply(a.backend, spec, self.cfg)
-            c.line(f"[модель: {arg}]")
+            c.line(t("model.set", model=arg))
 
 
 def build_agent(cfg, name, model_override, console, session):
@@ -105,19 +92,19 @@ def pick_session(args, console):
     if args.fork:
         src = Session.named(args.fork[0])
         if not src.exists():
-            console.line(f"нет сессии {src.name!r} (список: volya --list)")
+            console.line(t("session.none_such", name=src.name, how="volya --list"))
             return None, 2
         try:
             return src.fork(args.fork[1] if len(args.fork) > 1 else None), None
         except FileExistsError as e:
-            console.line(f"[ошибка] {e}")
+            console.line(t("error", error=e))
             return None, 2
     if args.session:
         return Session.named(args.session), None
     if args.cont:
         last = Session.last()
         if last is None:
-            console.line("нет сохранённых сессий")
+            console.line(t("session.no_saved"))
             return None, 2
         return last, None
     return Session(), None
@@ -127,28 +114,28 @@ def print_sessions(console):
     from .commands import _age
     sessions = Session.all()
     if not sessions:
-        console.line("сохранённых сессий нет")
+        console.line(t("session.no_saved"))
     for s in sessions:
         try:
             i = s.info()
         except OSError:
             continue
-        console.line(f"{i['name']:<20} {i['messages']:>4} сообщ.  {_age(i['mtime']):<14} {i['model'][:24]:<24} {i['preview']}")
+        console.line(f"{i['name']:<20} {t('session.row_count', n=i['messages'])}  {_age(i['mtime']):<14} {i['model'][:24]:<24} {i['preview']}")
 
 
 def parse(argv):
-    p = argparse.ArgumentParser(prog="volya", description="Volya: минимальный агент без запретов для Windows.")
-    p.add_argument("-p", "--prompt", nargs="+", metavar="ЗАДАЧА", help="выполнить одну задачу и выйти")
-    p.add_argument("-c", "--continue", dest="cont", action="store_true", help="продолжить последнюю сессию")
-    p.add_argument("-s", "--session", metavar="ИМЯ", help="продолжить сессию с этим именем или создать её")
-    p.add_argument("--list", action="store_true", help="показать сохранённые сессии и выйти")
-    p.add_argument("--fork", nargs="+", metavar="ИМЯ", help="скопировать сессию ИСТОЧНИК [НОВОЕ_ИМЯ] и работать в копии")
-    p.add_argument("--undo", action="store_true", help="включить откат хода (/undo): снимок папки перед каждым ходом")
-    p.add_argument("--autocompact", type=float, metavar="ДОЛЯ",
-                   help="при заполнении окна на эту долю (0.8) просить модель сделать reset")
-    p.add_argument("--probe", action="store_true", help="проверить сервер выбранного бэкенда и выйти")
-    p.add_argument("-b", "--backend", help="имя бэкенда из config.toml")
-    p.add_argument("-m", "--model", help="id модели")
+    p = argparse.ArgumentParser(prog="volya", description=t("cli.description"))
+    p.add_argument("-p", "--prompt", nargs="+", metavar=t("cli.task"), help=t("cli.prompt"))
+    p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))
+    p.add_argument("-s", "--session", metavar=t("cli.name"), help=t("cli.session"))
+    p.add_argument("--list", action="store_true", help=t("cli.list"))
+    p.add_argument("--fork", nargs="+", metavar=t("cli.name"), help=t("cli.fork"))
+    p.add_argument("--undo", action="store_true", help=t("cli.undo"))
+    p.add_argument("--autocompact", type=float, metavar=t("cli.share"),
+                   help=t("cli.autocompact"))
+    p.add_argument("--probe", action="store_true", help=t("cli.probe"))
+    p.add_argument("-b", "--backend", help=t("cli.backend"))
+    p.add_argument("-m", "--model", help=t("cli.model"))
     p.add_argument("-v", "--version", action="version", version=f"volya {__version__}")
     return p.parse_args(argv)
 
@@ -157,12 +144,12 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stdin):
         if hasattr(stream, "reconfigure") and not stream.isatty():
             stream.reconfigure(encoding="utf-8", errors="replace")
+    cfg = config.load()          # раньше разбора аргументов: язык --help берётся из конфига
     args = parse(sys.argv[1:] if argv is None else argv)
     console = Console()
-    cfg = config.load()
     name = args.backend or cfg.default
     if name not in cfg.backends:
-        console.line(f"нет бэкенда {name!r}; есть: {', '.join(sorted(cfg.backends))}")
+        console.line(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
         return 2
     try:
         Session.migrate_legacy()
@@ -178,7 +165,7 @@ def main(argv=None):
             report_backend_error(console, cfg.backends[name], e)
             return 1
         ok = probe.run(agent.backend, console.line)
-        console.line("\nдля config.toml:\n" + probe.suggestion(name, agent.backend))
+        console.line(t("cli.for_config") + probe.suggestion(name, agent.backend))
         return 0 if ok else 1
     session, code = pick_session(args, console)
     if code:
@@ -192,14 +179,14 @@ def main(argv=None):
     if args.undo or cfg.undo:
         reason = Shadow.unsuitable(os.getcwd())
         if reason:
-            console.line(f"[откат не включён: {reason}]")
+            console.line(t("cli.undo_off", reason=reason))
         else:
             agent.shadow = Shadow()
         agent.undo_wanted = True
     if session.exists():
         messages, usage, meta = session.load()
         agent.restore(messages, usage)
-        console.line(f"[продолжаю {session.name}: {len(messages)} сообщений]")
+        console.line(t("cli.resume", name=session.name, n=len(messages)))
         commands.warn_other_folder(console, meta)
     app = App(cfg, agent, console)
     app.banner()

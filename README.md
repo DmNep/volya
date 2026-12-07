@@ -1,72 +1,74 @@
 # Volya
 
-*Воля* — минимальный агент для кода под Windows. Небольшой пакет, только стандартная библиотека Python, без зависимостей и без WSL.
+[Русская версия](https://github.com/DmNep/volya/blob/master/README.ru.md)
 
-Идея взята у [Freehand](https://github.com/microsoft/FreeHand): короткий промпт, один рабочий инструмент и никаких встроенных правил. Модель сама решает, что делать, и сама управляет своим контекстом.
+*Volya* (Russian *воля*, "free will") is a minimal coding agent for Windows. A small package: Python standard library only, no dependencies, no WSL.
 
-## Как это устроено
+The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context.
 
-- **Один инструмент — `powershell`.** Команда выполняется в текущей папке. По таймауту и Ctrl+C убивается всё дерево процессов (Job Object). Вывод длиннее 20 000 символов усекается, а полный текст сохраняется в `~/.volya/out/`. Для серверов и долгих процессов `background=true`: запуск отдельным процессом, вывод в лог `~/.volya/jobs/`.
-- **`reset(summary)`.** Модель заменяет всю историю своим резюме, когда контекст разросся или задача сменилась.
-- **Счётчик в каждом результате.** `[context N tok | total in/out | $ | Ns]` — модель видит размер контекста, токены, стоимость и время.
-- **Стриминг** ответа (SSE) для обоих бэкендов, размышления локальных моделей показываются приглушённо. Временные сбои сети и сервера повторяются с паузами, оборванный ответ не попадает в историю.
-- **Два типа бэкендов:** Anthropic API и любой OpenAI-совместимый сервер (Strata, llama.cpp, LM Studio, Ollama и т.п.).
-- **Ввод как в нормальном редакторе:** Shift+Enter — новая строка (абзацы), Enter — отправить, вставка многострочного текста не отправляется по частям, история стрелками, Tab дополняет команды, `"""` открывает и закрывает блок.
-- **Слэш-команды** обрабатывает сама Volya, модель их не видит.
+## How it works
 
-## Установка и запуск
+- **One tool: `powershell`.** The command runs in the current folder. On timeout or Ctrl+C the whole process tree is killed (Job Object). Output longer than 20,000 characters is truncated and the full text is saved to `~/.volya/out/`. Servers and long processes use `background=true`: a separate process with its log in `~/.volya/jobs/`.
+- **`reset(summary)`.** The model replaces the whole history with its own summary when the context has grown or the task has changed.
+- **A counter in every result.** `[context N tok | total in/out | $ | Ns]` shows the model its context size, tokens, cost and time.
+- **Streaming** (SSE) for both backends; thinking of local models is dimmed. Temporary network and server failures are retried, a cut-off reply never enters the history.
+- **Two kinds of backends:** the Anthropic API and any OpenAI-compatible server (Strata, llama.cpp, LM Studio, Ollama and so on).
+- **Editor-like input:** Shift+Enter for a new line, Enter to send, pasted multiline text stays in one message, arrow-key history, Tab completes commands, `"""` opens and closes a block.
+- **Slash commands** are handled by Volya itself, the model never sees them.
 
-Нужен Python 3.11+ и Windows PowerShell.
+## Install and run
+
+Needs Python 3.11+ and Windows PowerShell.
 
 ```powershell
-pipx install volya                    # или: pip install volya
+pipx install volya                    # or: pip install volya
 $env:ANTHROPIC_API_KEY = "sk-ant-..."
-volya                                # интерактивно
-volya -p "почини падающий тест"      # одна задача
-volya -c                             # продолжить последнюю сессию
-volya -b strata                      # бэкенд из config.toml
-volya -b strata --probe              # годится ли сервер и модель для работы
+volya                                # interactive
+volya -p "fix the failing test"      # one task
+volya -c                             # continue the last session
+volya -b strata                      # a backend from config.toml
+volya -b strata --probe              # is this server and model good enough
 ```
 
-Из клона репозитория (без установки): `$env:PYTHONPATH = "."; python -m volya`.
+From a clone, without installing: `$env:PYTHONPATH = "."; python -m volya`.
 
-### Локальная модель
+### Local model
 
 ```powershell
-$env:VOLYA_BASE_URL = "http://127.0.0.1:8094/v1"   # любой OpenAI-совместимый сервер, ключ не нужен
+$env:VOLYA_BASE_URL = "http://127.0.0.1:8094/v1"   # any OpenAI-compatible server, no key needed
 volya
 ```
 
-`run-qwen4.ps1` — готовый запуск против локального Strata с Qwen4 на порту 8094.
+`run-qwen4.ps1` starts Volya against a local Strata server with Qwen4 on port 8094.
 
-## Слэш-команды
+## Slash commands
 
-| Команда | Действие |
+| Command | Action |
 | --- | --- |
-| `/quit` (`/q`, `/exit`) | выйти |
-| `/help` (`/h`, `/?`) | список команд и алиасов |
-| `/model [бэкенд или id]` | показать или сменить бэкенд/модель без потери истории |
-| `/session [номер или имя]` | список сессий или переход в другую |
-| `/new [имя]`, `/fork [имя]` | новая сессия; копия текущей |
-| `/undo` | откатить последний ход: файлы и историю (нужен `--undo`) |
-| `/compact` | попросить модель сделать резюме и сбросить контекст |
-| `/skills` | список навыков |
-| `/probe`, `/trace` | проверить текущий сервер; где лежит трассировка сессии |
-| `/meter`, `/clear`, `/cwd [путь]` | счётчик, очистка истории, рабочая папка |
+| `/quit` (`/q`, `/exit`) | exit |
+| `/help` (`/h`, `/?`) | list commands and aliases |
+| `/model [backend or id]` | show or switch backend/model, history is kept |
+| `/session [number or name]` | list sessions or switch |
+| `/new [name]`, `/fork [name]` | new session; copy of the current one |
+| `/undo` | undo the last turn: files and history (needs `--undo`) |
+| `/compact` | ask the model to summarize and reset the context |
+| `/skills` | list skills |
+| `/probe`, `/trace` | check the current server; where the session trace is |
+| `/meter`, `/clear`, `/cwd [path]` | counter, clear history, working folder |
 
-Имя можно сокращать до однозначного префикса (`/mod`) или завести алиас в `config.toml`.
+A command can be shortened to an unambiguous prefix (`/mod`) or aliased in `config.toml`.
 
-## Сессии, навыки, откат
+## Sessions, skills, undo
 
-- **Сессии** лежат в `~/.volya/sessions/*.jsonl` и записываются по ходу работы (даже убитая посреди команды программа возобновляется). `volya -s проект` создаёт или продолжает сессию, `volya --list` показывает все, `volya --fork проект эксперимент` делает ветку.
-- **`VOLYA.md`** (или `AGENTS.md`) в рабочей папке попадает в системный промпт: пишите туда договорённости по проекту. Модель может править файл сама.
-- **Навыки** — markdown-файлы в `~/.volya/skills/` и `.volya/skills/` проекта (`имя.md` или `имя/SKILL.md`, необязательная шапка с `name` и `description`). Модель видит индекс и читает нужный навык сама.
-- **Откат хода.** `volya --undo` делает снимок рабочей папки перед каждым ходом (скрытый git-репозиторий в `~/.volya/shadow`, ваш `.git` не затрагивается). `/undo` возвращает файлы и историю. Откатываются только файлы внутри рабочей папки и не из `.gitignore`; команды вне папки, установки и внешние эффекты откатить нельзя. Откат не включается в корне диска и в домашней папке.
-- **Контекст.** Счётчик показывает заполнение окна, если оно известно (сервер сообщает его сам, иначе `context = N` в конфиге). Модель заранее просят сделать `reset` (порог сам, или `--autocompact 0.8`; `0` выключает). Если запрос всё же не влез, история сжимается и работа продолжается.
+- **Sessions** are stored in `~/.volya/sessions/*.jsonl` and written as you work, so even a process killed mid-command can be resumed. `volya -s project` creates or continues a session, `volya --list` shows them all, `volya --fork project experiment` branches one.
+- **`VOLYA.md`** (or `AGENTS.md`) in the working folder goes into the system prompt: put project conventions there. The model may edit it.
+- **Skills** are markdown files in `~/.volya/skills/` and the project's `.volya/skills/` (`name.md` or `name/SKILL.md`, optional header with `name` and `description`). The model sees the index and reads a skill when it needs it.
+- **Turn undo.** `volya --undo` snapshots the working folder before each turn (a hidden git repository in `~/.volya/shadow`; your `.git` is not touched). `/undo` restores files and history. Only files inside the working folder and not in `.gitignore` are restored; effects outside it and installations cannot be undone. Undo is not enabled in a drive root or the home folder.
+- **Context.** The counter shows how full the window is when the size is known (reported by the server, or `context = N` in the config). The model is asked to `reset` ahead of time (automatic threshold, or `--autocompact 0.8`; `0` turns it off). If a request still does not fit, the history is compacted and work goes on.
 
-## Модели и движки
+## Models and engines
 
-Volya подстраивает поведение под семейство модели по её имени (кэш промпта у Claude, `<think>` и повтор пустого ответа у локальных, `max_completion_tokens` у новых GPT). Окна и цены не зашиты: они берутся у сервера или из конфига. Всё переопределяется по маске имени:
+Volya adjusts to the model family by its name (prompt caching for Claude, `<think>` and retry of empty replies for local models, `max_completion_tokens` for newer GPT). Windows and prices are not hardcoded: they come from the server or the config. Everything can be overridden by a name mask:
 
 ```toml
 [profile."qwen*"]
@@ -74,38 +76,50 @@ context = 32768
 temperature = 0.2
 ```
 
-Для нового сервера или движка запустите `volya -b имя --probe`: проверяются ответ, usage, вызов инструмента, кириллица в аргументах и возврат результата. Команды модели при этом не выполняются.
+For a new server or engine run `volya -b name --probe`: it checks the reply, usage, a tool call, Cyrillic in arguments and the result round trip. No commands from the model are executed.
 
-Каждый вызов модели и инструмента пишется в `~/.volya/trace/<сессия>.jsonl` (локально, никуда не отправляется).
+Every model and tool call is written to `~/.volya/trace/<session>.jsonl` (locally, nothing is sent anywhere).
 
-### Эвалы
+### Evals
 
-Из клона репозитория: `python -m evals -b strata -b sonnet [--only fix_bug] [--repeat 3]`. Семь небольших задач с автоматической проверкой, у каждой своя временная папка; результаты в `evals/results/`. **Модель выполняет команды на вашей машине без песочницы**, как и в обычной работе.
+From a clone: `python -m evals -b strata -b sonnet [--only fix_bug] [--repeat 3]`. Seven small tasks with automatic checks, each in its own temporary folder; results go to `evals/results/`. **The model runs commands on your machine without a sandbox**, as in normal use.
 
-## Конфигурация
+## Configuration
 
-`~/.volya/config.toml` — именованные бэкенды и алиасы, пример в [config.example.toml](https://github.com/DmNep/volya/blob/master/config.example.toml). Приоритет: аргументы CLI, окружение, config.toml.
+`~/.volya/config.toml` holds named backends and aliases, see [config.example.toml](https://github.com/DmNep/volya/blob/master/config.example.toml). Priority: CLI arguments, environment, config.toml.
 
-| Переменная | Назначение |
+```toml
+default = "strata"
+lang = "en"                      # en, ru or auto
+
+[backend.strata]
+kind = "openai"                  # openai (any compatible server) or anthropic
+base_url = "http://127.0.0.1:8094/v1"
+```
+
+| Variable | Purpose |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | ключ Anthropic |
-| `VOLYA_BASE_URL` | URL OpenAI-совместимого сервера (включает бэкенд `local`) |
-| `VOLYA_API_KEY` | Bearer-ключ для такого сервера, если нужен |
-| `VOLYA_MODEL` | модель (для локального сервера по умолчанию — первая загруженная) |
-| `VOLYA_PRICE` | `вход,выход` в $ за 1M токенов для счётчика стоимости |
-| `VOLYA_HOME` | каталог состояния вместо `~/.volya` |
+| `ANTHROPIC_API_KEY` | Anthropic key |
+| `VOLYA_BASE_URL` | OpenAI-compatible server URL (enables the `local` backend) |
+| `VOLYA_API_KEY` | Bearer key for that server, if needed |
+| `VOLYA_MODEL` | model (a local server defaults to the first loaded one) |
+| `VOLYA_PRICE` | `input,output` in $ per 1M tokens for the cost counter |
+| `VOLYA_LANG` | language of messages: `en` or `ru` |
+| `VOLYA_HOME` | state folder instead of `~/.volya` |
 
-Подробнее: [конфигурация](https://github.com/DmNep/volya/blob/master/docs/config.md), [профили](https://github.com/DmNep/volya/blob/master/docs/profiles.md), [сессии и откат](https://github.com/DmNep/volya/blob/master/docs/sessions.md), [эвалы](https://github.com/DmNep/volya/blob/master/docs/evals.md).
+Messages are in Russian when the Windows interface language is Russian, otherwise in English.
 
-## Безопасность
+More detail (in Russian): [configuration](https://github.com/DmNep/volya/blob/master/docs/config.md), [profiles](https://github.com/DmNep/volya/blob/master/docs/profiles.md), [sessions and undo](https://github.com/DmNep/volya/blob/master/docs/sessions.md), [evals](https://github.com/DmNep/volya/blob/master/docs/evals.md).
 
-**Песочницы и подтверждений нет.** Команды выполняются с вашими правами: файлы, сеть, учётные данные, переменные окружения. Для недоверенного кода используйте Windows Sandbox или виртуальную машину. Содержимое репозиториев, с которыми работает агент, считайте недоверенным вводом.
+## Safety
 
-## Чего нет специально
+**There is no sandbox and no confirmation.** Commands run with your rights: files, network, credentials, environment variables. For untrusted code use Windows Sandbox or a virtual machine. Treat the contents of repositories the agent works with as untrusted input.
 
-MCP, плагинов, набора из множества инструментов, подтверждений. Это сознательно. Откат хода есть, но по умолчанию выключен. План развития — [docs/SDD.md](https://github.com/DmNep/volya/blob/master/docs/SDD.md).
+## Deliberately missing
 
-## Лицензия
+MCP, plugins, a large tool set, confirmations. Turn undo exists but is off by default. Roadmap (in Russian): [docs/SDD.md](https://github.com/DmNep/volya/blob/master/docs/SDD.md).
+
+## License
 
 [MIT](https://github.com/DmNep/volya/blob/master/LICENSE)
 

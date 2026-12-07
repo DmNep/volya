@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 
 from .anthropic import AnthropicBackend
+from ..i18n import t
 from .base import BackendError, ContextOverflow, Reply
 from .openai import OpenAIBackend
 
@@ -19,10 +20,10 @@ def make(spec):
         return be
     if spec.kind == "openai":
         if not spec.base_url:
-            raise BackendError(f"backend {spec.name}: не задан base_url")
+            raise BackendError(t("backend.no_url", name=spec.name))
         key = spec.api_key or (os.environ.get(spec.api_key_env, "") if spec.api_key_env else "")
         be = OpenAIBackend(spec.base_url, spec.model, key)
         be.context_override = spec.context
         be.context = spec.context
         return be
-    raise BackendError(f"backend {spec.name}: неизвестный kind {spec.kind!r}")
+    raise BackendError(t("backend.kind", name=spec.name, kind=spec.kind))

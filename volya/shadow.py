@@ -13,6 +13,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .i18n import t
+
 from . import config
 
 TIMEOUT = 30          # секунд на снимок; большие папки (дом, диск) под откат не подходят
@@ -38,10 +40,10 @@ class Shadow:
     def unsuitable(workdir):
         """Причина, по которой откат нельзя включить в этой папке, либо ''."""
         if not shutil.which("git"):
-            return "git не найден в PATH"
+            return t("undo.no_git")
         p = Path(workdir).resolve()
         if p == Path(p.anchor) or p == Path.home():
-            return f"{p} слишком велика для снимков (корень диска или домашняя папка)"
+            return t("undo.too_big", path=p)
         return ""
 
     # --- стек -----------------------------------------------------------------
@@ -74,7 +76,7 @@ class Shadow:
         try:
             p = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=str(self.workdir))
         except subprocess.TimeoutExpired:
-            raise ShadowError(f"git {args[0]}: превышено время ({timeout}с), папка слишком большая") from None
+            raise ShadowError(t("undo.timeout", command=args[0], seconds=timeout)) from None
         if check and p.returncode != 0:
             raise ShadowError(f"git {args[0]}: {p.stderr.decode('utf-8', 'replace').strip()[:300]}")
         return p.stdout.decode("utf-8", "replace")
@@ -124,12 +126,12 @@ class Shadow:
     def restore_last(self):
         """Возвращает папку к состоянию перед последним ходом. -> (n_messages, создано_удалено, изменено)."""
         if not self.stack:
-            raise ShadowError("нечего откатывать")
+            raise ShadowError(t("undo.nothing"))
         entry = self.stack[-1]
         sha = entry["sha"]
         later = self._git("log", "--format=%s", f"{sha}..HEAD").splitlines()
         if any(not s.endswith(f"[{self.session}]") for s in later):
-            raise ShadowError("после этого хода в этой папке работала другая сессия, откат задел бы её изменения")
+            raise ShadowError(t("undo.other_session"))
         self._git("add", "-A", "--ignore-errors", check=False)         # индекс = текущее состояние
         diff = ("diff", "--cached", "--no-renames", "--name-only")     # переименование = удаление + новый файл
         added = [x for x in self._git(*diff, "--diff-filter=A", sha).split("\n") if x]

@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
+from ..i18n import t
 from .base import (BackendError, Reply, ThinkSplitter, _noop, open_stream, parse_args, sse_events,
                    truncated)
 
@@ -73,7 +74,7 @@ class OpenAIBackend:
         except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as e:
             if self.model:
                 return                      # окно просто не узнаем
-            raise BackendError(f"сервер {self.base_url} недоступен или не вернул модели: {e}") from None
+            raise BackendError(t("backend.no_models", url=self.base_url, error=e)) from None
         if not self.context_override:
             meta = entry.get("meta") or {}
             for value in (entry.get("context_length"), entry.get("max_model_len"),
