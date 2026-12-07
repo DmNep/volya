@@ -28,6 +28,32 @@ class CliBase(Base):
 import sys  # noqa: E402
 
 
+class FirstRunTests(CliBase):
+    def setUp(self):
+        super().setUp()
+        del os.environ["VOLYA_BASE_URL"]
+
+    def test_hint_without_server_and_key(self):
+        for argv in (("-p", "привет"), ("--probe",), ()):
+            code, out = self.main(*argv)
+            self.assertEqual(code, 1)
+            self.assertIn("не задан ANTHROPIC_API_KEY", out)
+            self.assertIn("VOLYA_BASE_URL", out)
+            self.assertIn(os.path.join(self.tmp.name, "config.toml"), out)
+
+    def test_no_hint_when_key_is_set(self):
+        os.environ["ANTHROPIC_API_KEY"] = "k"
+        out = io.StringIO()
+        cli.report_backend_error(cli.Console(out), config.load().backends["anthropic"], "другое")
+        self.assertNotIn("VOLYA_BASE_URL", out.getvalue())
+
+    def test_config_with_bom_is_read(self):
+        with open(os.path.join(self.tmp.name, "config.toml"), "w", encoding="utf-8-sig") as f:
+            f.writelines(x + chr(10) for x in ('default = "s"', '[backend.s]', 'kind = "openai"', 'base_url = "x"'))
+        cfg = config.load()
+        self.assertEqual((cfg.default, cfg.warnings), ("s", []))
+
+
 class SessionFlagsTests(CliBase):
     def test_named_session_created_and_continued(self):
         self.srv.replies += [fs.openai_text("первый ответ"), fs.openai_text("второй ответ")]

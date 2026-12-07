@@ -15,6 +15,28 @@ from .shadow import Shadow
 from .ui import Console
 
 
+HINT = """
+Volya нужна модель. Выберите любой путь и запустите volya снова (строки для PowerShell).
+
+Локальная модель, ключ не нужен (LM Studio, Ollama, llama.cpp и любой OpenAI-совместимый сервер):
+  $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # адрес вашего сервера
+
+Облако Anthropic, нужен ключ API (platform.claude.com):
+  $env:ANTHROPIC_API_KEY = "sk-ant-..."
+
+Переменные действуют в текущем окне. Чтобы не задавать их каждый раз, опишите бэкенд в
+{path}
+Пример: https://github.com/DmNep/volya/blob/master/docs/config.md"""
+
+
+def report_backend_error(console, spec, error):
+    """Ошибка подключения; без ключа Anthropic (обычно это первый запуск) добавляет, что делать."""
+    console.line(f"[ошибка] {error}")
+    key = spec.api_key or os.environ.get(spec.api_key_env or "ANTHROPIC_API_KEY", "")
+    if spec.kind == "anthropic" and not key:
+        console.line(HINT.format(path=config.home() / "config.toml"))
+
+
 class App:
     """Всё, что нужно слэш-командам: агент, консоль, конфиг."""
 
@@ -148,7 +170,7 @@ def main(argv=None):
         try:
             agent = build_agent(cfg, name, args.model, console, Session())
         except BackendError as e:
-            console.line(f"[ошибка] {e}")
+            report_backend_error(console, cfg.backends[name], e)
             return 1
         ok = probe.run(agent.backend, console.line)
         console.line("\nдля config.toml:\n" + probe.suggestion(name, agent.backend))
@@ -159,7 +181,7 @@ def main(argv=None):
     try:
         agent = build_agent(cfg, name, args.model, console, session)
     except BackendError as e:
-        console.line(f"[ошибка] {e}")
+        report_backend_error(console, cfg.backends[name], e)
         return 1
     agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
     if args.undo or cfg.undo:

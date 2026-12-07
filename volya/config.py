@@ -69,7 +69,7 @@ def load(path: Path | None = None) -> Config:
     data = {}
     if path.exists():
         try:
-            data = tomllib.loads(path.read_text(encoding="utf-8"))
+            data = tomllib.loads(path.read_text(encoding="utf-8-sig"))   # Блокнот и PowerShell 5.1 ставят BOM
         except (OSError, tomllib.TOMLDecodeError) as e:
             cfg.warnings.append(f"config.toml не прочитан: {e}")
     env_price = _env_price()
