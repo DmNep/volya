@@ -16,12 +16,19 @@ from .shadow import Shadow
 from .ui import Console, get_title, set_title, window_title
 
 
-def report_backend_error(console, spec, error):
-    """Ошибка подключения; без ключа Anthropic (обычно это первый запуск) добавляет, что делать."""
-    console.line(t("error", error=error))
+def report_backend_error(console, spec, error, chosen=None):
+    """Ошибка подключения. Без ключа Anthropic объясняет, что делать.
+
+    chosen - бэкенд из -b. Если пользователь не настраивал ничего (первый запуск), это не ошибка:
+    печатается только подсказка.
+    """
     key = spec.api_key or os.environ.get(spec.api_key_env or "ANTHROPIC_API_KEY", "")
-    if spec.kind == "anthropic" and not key:
-        console.line(t("hint", path=config.home() / "config.toml"))
+    no_key = spec.kind == "anthropic" and not key
+    path = config.home() / "config.toml"
+    if not no_key or chosen or path.exists():
+        console.line(t("error", error=error))
+    if no_key:
+        console.line(t("hint", path=path).strip())
 
 
 class App:
@@ -162,7 +169,7 @@ def main(argv=None):
         try:
             agent = build_agent(cfg, name, args.model, console, Session())
         except BackendError as e:
-            report_backend_error(console, cfg.backends[name], e)
+            report_backend_error(console, cfg.backends[name], e, args.backend)
             return 1
         ok = probe.run(agent.backend, console.line)
         console.line(t("cli.for_config") + probe.suggestion(name, agent.backend))
@@ -173,7 +180,7 @@ def main(argv=None):
     try:
         agent = build_agent(cfg, name, args.model, console, session)
     except BackendError as e:
-        report_backend_error(console, cfg.backends[name], e)
+        report_backend_error(console, cfg.backends[name], e, args.backend)
         return 1
     agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
     if args.undo or cfg.undo:

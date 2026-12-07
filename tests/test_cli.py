@@ -37,9 +37,16 @@ class FirstRunTests(CliBase):
         for argv in (("-p", "привет"), ("--probe",), ()):
             code, out = self.main(*argv)
             self.assertEqual(code, 1)
-            self.assertIn("не задан ANTHROPIC_API_KEY", out)
+            self.assertNotIn("[ошибка]", out)          # ничего не настроено - это не ошибка
             self.assertIn("VOLYA_BASE_URL", out)
             self.assertIn(os.path.join(self.tmp.name, "config.toml"), out)
+
+    def test_error_stays_when_anthropic_was_chosen(self):
+        code, out = self.main("-b", "anthropic", "-p", "x")
+        self.assertIn("не задан ANTHROPIC_API_KEY", out)
+        with open(os.path.join(self.tmp.name, "config.toml"), "w", encoding="utf-8") as f:
+            f.write("undo = false" + chr(10))
+        self.assertIn("не задан ANTHROPIC_API_KEY", self.main("-p", "x")[1])
 
     def test_no_hint_when_key_is_set(self):
         os.environ["ANTHROPIC_API_KEY"] = "k"
