@@ -10,22 +10,20 @@ MAX_OUT = 20000  # символов вывода команды, которые 
 
 TOOLS = [
     {"name": "powershell",
-     "description": ("Run a PowerShell command in the working directory. Returns combined stdout/stderr and exit code. "
-                     "Output over 20000 chars is cut (head and tail) and the full text is saved to a file whose path "
-                     "is shown (UTF-8: read it with Get-Content -Encoding UTF8). Use background=true for servers and other long-running processes: the command "
-                     "starts detached, output goes to a log file, and you get its path and pid."),
+     "description": ("Run a command in Windows PowerShell; returns output and exit code. Long output is cut and saved "
+                     "to a file (read it with Get-Content -Encoding UTF8). Use background=true for servers and other "
+                     "long-running processes: you get the pid and log path."),
      "input_schema": {"type": "object", "properties": {
          "command": {"type": "string"},
-         "timeout": {"type": "integer", "description": "seconds, default 120; on timeout the whole process tree is killed"},
-         "background": {"type": "boolean", "description": "start detached and return immediately"}},
+         "timeout": {"type": "integer", "description": "seconds, default 120"},
+         "background": {"type": "boolean"}},
          "required": ["command"]}},
     {"name": "reset",
-     "description": ("Replace the whole conversation history with a summary you write. Use to free context. "
-                     "Write it in the user's language; copy names, paths and identifiers exactly."),
+     "description": ("Replace the conversation history with your summary of everything worth keeping. "
+                     "Write it in the user's language; copy names and paths exactly."),
      "input_schema": {"type": "object", "properties": {"summary": {"type": "string"}},
                       "required": ["summary"]}},
 ]
-
 
 def limit_output(out, limit=MAX_OUT, save=True):
     """Усекает вывод до начала и конца; полный текст при save=True сохраняется в ~/.volya/out/."""

@@ -5,14 +5,10 @@ from pathlib import Path
 
 from . import skills
 
-SYSTEM = """You are an autonomous engineer working on the user's Windows machine.
-Working directory: {cwd}. Shell: Windows PowerShell via the `powershell` tool.
-You act only through that tool; there are no other rules or guardrails, so be careful with
-destructive commands. Every tool result ends with a meter: context size, total tokens, cost,
-elapsed time. Watch it. When context gets large or the task changes, call `reset` with a
-summary of everything worth keeping; the history is then replaced by that summary.
-Long output is truncated; filter it yourself (Select-Object, Select-String).
-When the task is done, reply in plain text, briefly."""
+SYSTEM = """You are an autonomous engineer on the user's Windows machine, working in {cwd}.
+You act through the `powershell` tool. There are no guardrails: be careful with destructive commands.
+Each tool result ends with a meter. When context grows large or the task changes, call `reset`.
+When done, reply briefly in plain text."""
 
 INSTRUCTION_FILES = ("VOLYA.md", "AGENTS.md")
 MAX_INSTRUCTIONS = 20000

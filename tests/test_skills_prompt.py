@@ -74,7 +74,7 @@ class InstructionsTests(SkillsBase):
     def test_volya_md_goes_into_prompt(self):
         self.put(self.proj, "VOLYA.md", "Всегда отвечай по-русски. Тесты: python -m pytest.")
         text = prompt.build(str(self.proj))
-        self.assertIn("Working directory: " + str(self.proj), text)
+        self.assertIn(str(self.proj), text)
         self.assertIn("Всегда отвечай по-русски", text)
         self.assertIn("VOLYA.md", text)
 
