@@ -107,6 +107,24 @@ def _model(app, args):
     app.set_model(args)
 
 
+@command("effort")
+def _effort(app, args):
+    be = app.agent.backend
+    if args:
+        be.effort = "" if args.lower() == "default" else args
+        # то же поле из extra перекрыло бы выбор команды
+        if be.kind == "openai":
+            be.extra = {k: v for k, v in be.extra.items() if k != "reasoning_effort"}
+        elif "output_config" in be.extra:
+            rest = {k: v for k, v in be.extra["output_config"].items() if k != "effort"}
+            be.extra = {k: v for k, v in be.extra.items() if k != "output_config"}
+            if rest:
+                be.extra["output_config"] = rest
+    sent = be.effort or (be.extra.get("reasoning_effort") if be.kind == "openai"
+                         else be.extra.get("output_config", {}).get("effort"))
+    app.console.line(t("effort.current", level=sent) if sent else t("effort.none"))
+
+
 @command("meter")
 def _meter(app, args):
     a = app.agent

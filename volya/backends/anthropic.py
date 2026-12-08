@@ -28,6 +28,7 @@ class AnthropicBackend:
         self.retry_empty = 0
         self.max_tokens_field = "max_tokens"
         self.extra = {}
+        self.effort = ""               # уровень размышления: передаётся как есть, пусто - не отправляется
 
     def describe(self):
         return f"{self.model} @ {self.base_url}"
@@ -74,6 +75,8 @@ class AnthropicBackend:
         if self.temperature is not None:
             body["temperature"] = self.temperature
         body.update(self.extra)
+        if self.effort:
+            body["output_config"] = {**body.get("output_config", {}), "effort": self.effort}
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
         blocks, jbuf = {}, {}
         tokens_in = tokens_out = 0

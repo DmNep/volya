@@ -20,6 +20,7 @@ price = [3, 15]                  # $ за 1M токенов (вход, выхо�
 # context = 32768
 # max_tokens = 8192
 # temperature = 0.2
+# effort = "low"                # уровень размышления (то же меняет /effort)
 # think_tags = true              # показывать <think>...</think> как размышления
 # retry_empty = 1                # сколько раз повторить пустой ответ
 # price = [0, 0]

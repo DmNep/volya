@@ -48,6 +48,7 @@ volya
 | `/quit` (`/q`, `/exit`) | exit |
 | `/help` (`/h`, `/?`) | list commands and aliases |
 | `/model [backend or id]` | show or switch backend/model, history is kept |
+| `/effort [level or default]` | thinking level of the model, passed as is |
 | `/session [number or name]` | list sessions or switch |
 | `/new [name]`, `/fork [name]` | new session; copy of the current one |
 | `/undo` | undo the last turn: files and history (needs `--undo`) |

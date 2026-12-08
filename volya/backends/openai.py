@@ -51,6 +51,7 @@ class OpenAIBackend:
         self.max_tokens_field = "max_tokens"
         self.cache = False
         self.extra = {}
+        self.effort = ""               # уровень размышления: передаётся как есть, пусто - не отправляется
 
     def describe(self):
         return f"{self.model or '?'} @ {self.base_url}"
@@ -94,6 +95,8 @@ class OpenAIBackend:
         if self.temperature is not None:
             body["temperature"] = self.temperature
         body.update(self.extra)
+        if self.effort:
+            body["reasoning_effort"] = self.effort
         text, calls = "", {}
         splitter = ThinkSplitter(on_text, on_thinking) if self.think_tags else None
         tokens_in = tokens_out = 0
