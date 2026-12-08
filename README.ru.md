@@ -91,7 +91,7 @@ volya
 - Локальный сервер с одним слотом выполняет запросы по очереди.
 - В тексте команды `wt` не используйте `;`.
 
-Чтобы не объяснять каждый раз, положите это в навык `~/.volya/skills/subagent.md`.
+Чтобы не объяснять каждый раз, скопируйте пример навыка [subagent.md](https://github.com/DmNep/volya/blob/master/examples/skills/subagent.md) в `~/.volya/skills/`. Рядом лежит [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) о правке файлов и граблях PowerShell. Примеры на английском и с пакетом не ставятся.
 
 ## Модели и движки
 

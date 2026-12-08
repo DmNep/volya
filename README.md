@@ -91,7 +91,7 @@ Keep in mind:
 - A local server with one slot runs requests one after another.
 - Do not use `;` inside the `wt` command.
 
-To avoid explaining it every time, put this into a skill, `~/.volya/skills/subagent.md`.
+To avoid explaining it every time, copy the example skill [subagent.md](https://github.com/DmNep/volya/blob/master/examples/skills/subagent.md) to `~/.volya/skills/`. Next to it is [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md), on editing files and PowerShell pitfalls. Skills are not installed with the package.
 
 ## Models and engines
 
