@@ -131,7 +131,7 @@ def print_sessions(console):
 
 
 def parse(argv):
-    p = argparse.ArgumentParser(prog="volya", description=t("cli.description"))
+    p = argparse.ArgumentParser(prog="volya", description=t("cli.description"), epilog=t("cli.docs"))
     p.add_argument("-p", "--prompt", nargs="+", metavar=t("cli.task"), help=t("cli.prompt"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))
     p.add_argument("-s", "--session", metavar=t("cli.name"), help=t("cli.session"))

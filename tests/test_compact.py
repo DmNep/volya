@@ -259,5 +259,14 @@ class PipeTests(unittest.TestCase):
         self.assertIn("привет".encode("utf-8").hex(), winproc.run_powershell(command, timeout=60))
 
 
+class CarriedNotesTests(unittest.TestCase):
+    def test_meter_and_reset_request_are_not_carried(self):
+        out = ("файл найден\n[exit 0]\n[context 18926/32768 tok 57% | total in 92098 out 4862 | $0.012 | 1464s]"
+               "\n[volya: context is 77% full. Call `reset` now with a summary of everything worth keeping.]")
+        calls = [{"type": "tool_use", "id": "1", "name": "powershell", "input": {"command": "dir"}}]
+        step, = compact.steps_of(calls, [{"type": "tool_result", "tool_use_id": "1", "content": out}], 6000)
+        self.assertEqual(step, "$ dir\nфайл найден\n[exit 0]")
+
+
 if __name__ == "__main__":
     unittest.main()

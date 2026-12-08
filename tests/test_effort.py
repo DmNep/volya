@@ -31,7 +31,8 @@ class EffortTest(unittest.TestCase):
 
     def test_command_sets_field_of_each_backend(self):
         local, remote = OpenAIBackend("http://x/v1", "m"), AnthropicBackend("m", "k")
-        self.assertIn("xhigh", self.run_command(local, "xhigh"))
+        self.assertIn("при следующем запросе", self.run_command(local, "xhigh"))
+        self.assertNotIn("при следующем запросе", self.run_command(local, ""))
         self.run_command(remote, "max")
         self.assertEqual(sent_body("openai", local)["reasoning_effort"], "xhigh")
         self.assertEqual(sent_body("anthropic", remote)["output_config"], {"effort": "max"})

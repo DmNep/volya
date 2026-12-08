@@ -25,6 +25,9 @@ KEEP_UNITS = 3
 # U+FFFD или "?" между двумя нелатинскими буквами: так выглядят потерянные буквы (URL и тернарники не задевает)
 _BROKEN = re.compile(r"\w*(?:�|(?<=[^\W\d_a-zA-Z])\?(?=[^\W\d_a-zA-Z]))[\w?�]*")
 
+# счётчик и просьба сделать reset, приписанные к выводу: в новой истории они уже неправда
+_NOTES = re.compile(r"\n\[context [^\n]*s\](?:\n\[volya: context is [^\n]*\])?\Z")
+
 
 def cut(text, limit):
     """Начало и конец длинного текста."""
@@ -56,7 +59,7 @@ def last_request(messages):
 
 def _step(call, output, limit):
     command = (call.get("input") or {}).get("command")
-    return f"$ {cut(str(command), limit)}\n{cut(output, limit)}"
+    return f"$ {cut(str(command), limit)}\n{cut(_NOTES.sub('', output), limit)}"
 
 
 def steps_of(reply_blocks, results, limit):

@@ -122,7 +122,8 @@ def _effort(app, args):
                 be.extra["output_config"] = rest
     sent = be.effort or (be.extra.get("reasoning_effort") if be.kind == "openai"
                          else be.extra.get("output_config", {}).get("effort"))
-    app.console.line(t("effort.current", level=sent) if sent else t("effort.none"))
+    key = "effort.set" if args else "effort.current"      # только что заданное сервер ещё не видел
+    app.console.line(t(key, level=sent) if sent else t("effort.none"))
 
 
 @command("meter")

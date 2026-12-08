@@ -67,6 +67,32 @@ A command can be shortened to an unambiguous prefix (`/mod`) or aliased in `conf
 - **Turn undo.** `volya --undo` snapshots the working folder before each turn (a hidden git repository in `~/.volya/shadow`; your `.git` is not touched). `/undo` restores files and history. Only files inside the working folder and not in `.gitignore` are restored; effects outside it and installations cannot be undone. Undo is not enabled in a drive root or the home folder.
 - **Context.** The counter shows how full the window is when the size is known (reported by the server, or `context = N` in the config). The model is asked to `reset` ahead of time (automatic threshold, or `--autocompact 0.8`; `0` turns it off). If a request still does not fit, the history is compacted and work goes on.
 
+## Subagents and multi-agent work
+
+There is no special mechanism: the model has PowerShell, so it can start another Volya. Just say so:
+
+> Split the work from the SDD and give it to subagents, two at most. Start them with volya -p, timeout 3600.
+
+| How | Command | When |
+| --- | --- | --- |
+| Wait for the answer | `volya -p "task"` | short subtasks |
+| In the background | the same with `background=true`, output goes to a log | several at once |
+| In a Windows Terminal tab | `wt -w 0 new-tab --title fox --suppressApplicationTitle powershell -NoExit -Command "volya -s fox -p 'task'"` | you want to watch and continue the conversation |
+
+**Orchestration** is the same thing with another model: a strong one plans and hands out work, cheaper ones do it. Describe the backends in `config.toml` and name them: "start workers as `volya -b qwen -p`".
+
+Keep in mind:
+
+- A subagent knows only the task it was given and the `VOLYA.md` of its folder.
+- `volya -p` prints thinking and commands as well as the answer, and all of it lands in the parent's context. Ask for the result in a file if you need it clean.
+- A command lives 120 seconds by default, so name a timeout.
+- A limit on subagents is an agreement, not a lock. Say in the task whether a subagent may start its own.
+- Files are shared: give tasks that do not overlap, or separate folders.
+- A local server with one slot runs requests one after another.
+- Do not use `;` inside the `wt` command.
+
+To avoid explaining it every time, put this into a skill, `~/.volya/skills/subagent.md`.
+
 ## Models and engines
 
 Volya adjusts to the model family by its name (prompt caching for Claude, `<think>` and retry of empty replies for local models, `max_completion_tokens` for newer GPT). Windows and prices are not hardcoded: they come from the server or the config. Everything can be overridden by a name mask:
