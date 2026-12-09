@@ -1,6 +1,6 @@
 # Changelog
 
-## Не выпущено
+## 0.6.2 - свои команды и провайдеры
 - Свои слэш-команды из markdown-файлов (`~/.volya/commands/`, `.volya/commands/`).
 - Примеры облачных и локальных провайдеров в `config.example.toml` и README.
 - README: раздел о правке файлов (фраза для `VOLYA.md`); в evals набор задач на CRLF, BOM и cp1251.
