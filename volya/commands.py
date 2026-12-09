@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 
+from . import config, skills
 from .i18n import t
 
 REGISTRY = {}       # имя -> (функция, краткое описание)
@@ -59,9 +61,25 @@ def resolve(word, aliases):
     return "", "", t("cmd.unknown", word=word)
 
 
+def custom(cwd):
+    """Свои команды: markdown-файлы из ~/.volya/commands/ и .volya/commands/ рабочей папки (проект побеждает)."""
+    found = skills._scan(config.home() / "commands", False)
+    found.update(skills._scan(Path(cwd) / ".volya" / "commands", True))
+    return found
+
+
+def expand(path, args):
+    """Текст своей команды без шапки; аргументы - на место $ARGUMENTS, без него - в конец."""
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    text = re.sub(r"\A---\s*\n.*?\n---\s*(?:\n|\Z)", "", text, flags=re.S).strip()
+    if "$ARGUMENTS" in text:
+        return text.replace("$ARGUMENTS", args)
+    return f"{text}\n\n{args}" if args else text
+
+
 def candidates(prefix, aliases):
     """Имена для Tab-дополнения."""
-    names = set(REGISTRY) | set(BUILTIN_ALIASES) | set(aliases)
+    names = set(REGISTRY) | set(BUILTIN_ALIASES) | set(aliases) | set(custom(os.getcwd()))
     return sorted(n for n in names if n.startswith(prefix.lower()))
 
 
@@ -76,12 +94,30 @@ def dispatch(app, text):
     """Выполняет команду. Бросает Quit для выхода."""
     body = text[1:].strip()
     word, _, rest = body.partition(" ")
+    key = word.lower()
+    # своя команда - только по полному имени: опечатка не должна отправить задачу модели
+    if key not in app.aliases and key not in BUILTIN_ALIASES and key not in REGISTRY:
+        own = custom(os.getcwd()).get(key)
+        if own is not None:
+            _run_custom(app, own.path, rest.strip())
+            return
     name, extra, error = resolve(word, app.aliases)
     if error:
         app.console.line(error)
         return
     args = (extra + " " + rest).strip() if extra else rest.strip()
     REGISTRY[name][0](app, args)
+
+
+def _run_custom(app, path, args):
+    try:
+        text = expand(path, args)
+    except OSError as e:
+        app.console.line(t("error", error=e))
+        return
+    if text:
+        app.agent.ask(text)
+        app.console.line(app.agent.meter())
 
 
 # --- команды ------------------------------------------------------------
@@ -99,6 +135,11 @@ def _help(app, args):
     shown = {**{k: v for k, v in BUILTIN_ALIASES.items()}, **app.aliases}
     if shown:
         c.line(t("help.aliases", names=", ".join(f"/{k} = /{v}" for k, v in sorted(shown.items()))))
+    own = {k: v for k, v in custom(os.getcwd()).items() if k not in REGISTRY and k not in BUILTIN_ALIASES}
+    if own:
+        c.line(t("help.custom"))
+        for key in sorted(own):
+            c.line(f"  /{own[key].name:<8} {own[key].description[:70]}")
     c.line(t("help.keys"))
 
 

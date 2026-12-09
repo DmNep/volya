@@ -93,6 +93,31 @@ volya
 
 Чтобы не объяснять каждый раз, скопируйте пример навыка [subagent.md](https://github.com/DmNep/volya/blob/master/examples/skills/subagent.md) в `~/.volya/skills/`. Рядом лежит [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) о правке файлов и граблях PowerShell. Примеры на английском и с пакетом не ставятся.
 
+## Правка файлов
+
+Отдельного инструмента правки у Воли нет: модель правит файлы через `powershell`. В Windows PowerShell 5.1 простой путь рискован: `Set-Content` по умолчанию пишет в ANSI, `-Encoding utf8` добавляет BOM, `>` пишет UTF-16, поэтому текст не на английском легко портится. Надёжный приём — короткий скрипт на Python, который заменяет ровно одно вхождение:
+
+```powershell
+@'
+from pathlib import Path
+p = Path("calc.py")
+s = p.read_text(encoding="utf-8")
+old, new = "return a - b", "return a + b"
+assert s.count(old) == 1, s.count(old)
+p.write_text(s.replace(old, new), encoding="utf-8", newline="")
+'@ | python -X utf8 -
+```
+
+`assert` не даёт молча заменить пустоту или лишнее.
+
+Сама модель этот путь не выберет, поэтому скажите ей. Достаточно одной фразы в `VOLYA.md` вашего проекта:
+
+```
+Edit files with Python, not PowerShell cmdlets: pipe a script to `python -X utf8 -` from a here-string (@'...'@), read and write with the file's own encoding and `newline=""`, and assert the number of replacements.
+```
+
+На Qwen4, четыре задачи с файлами в CRLF, BOM и cp1251 по три запуска: обычный `powershell` справился с 8 из 12, он же с этой фразой — с 11 из 12. Отдельный инструмент `python` и пример навыка [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) дали те же 11 из 12, но стоили больше токенов или кода, поэтому у Воли по-прежнему два инструмента. Выборка маленькая: это направление, а не доказательство.
+
 ## Модели и движки
 
 Volya подстраивает поведение под семейство модели по её имени (кэш промпта у Claude, `<think>` и повтор пустого ответа у локальных, `max_completion_tokens` у новых GPT). Окна и цены не зашиты: они берутся у сервера или из конфига. Всё переопределяется по маске имени:
@@ -110,6 +135,32 @@ temperature = 0.2
 ### Эвалы
 
 Из клона репозитория: `python -m evals -b strata -b sonnet [--only fix_bug] [--repeat 3]`. Семь небольших задач с автоматической проверкой, у каждой своя временная папка; результаты в `evals/results/`. **Модель выполняет команды на вашей машине без песочницы**, как и в обычной работе.
+
+## Провайдеры
+
+Подходит любой сервер с OpenAI-совместимым API (`kind = "openai"`) и Anthropic API (`kind = "anthropic"`):
+
+```toml
+[backend.openrouter]
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+model = "..."                    # имя модели из каталога сервиса
+api_key_env = "OPENROUTER_API_KEY"
+```
+
+| Сервис | `base_url` |
+| --- | --- |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| DeepSeek | `https://api.deepseek.com/v1` |
+| OpenAI | `https://api.openai.com/v1` |
+| Ollama (локально) | `http://127.0.0.1:11434/v1` |
+| LM Studio (локально) | `http://127.0.0.1:1234/v1` |
+
+Облачные сервисы из таблицы с Volya ещё не проверялись: проверьте свой командой `volya -b имя --probe`.
+
+## Свои слэш-команды
+
+Markdown-файл в `~/.volya/commands/` или `.volya/commands/` проекта становится командой: `review.md` — это `/review`. Его текст уходит модели как ваше сообщение; `$ARGUMENTS` заменяется тем, что написано после имени (без него аргументы добавляются в конец). Необязательная шапка с `description` видна в `/help`. Встроенные команды главнее, свои набираются полным именем (Tab дополняет). Пока команду не вызвали, модель о ней не знает.
 
 ## Конфигурация
 

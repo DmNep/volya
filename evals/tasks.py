@@ -133,3 +133,72 @@ TASKS = [
     Task("count_files", "Сколько файлов с расширением .md во всех вложенных папках? Назови число.",
          _setup_count, _check_count),
 ]
+
+
+# --- правка файлов, где кодировки и переводы строк легко испортить (отдельный набор для замеров) ---
+def _put(d, rel, data):
+    p = Path(d) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+
+
+def _same(d, rel, expected):
+    try:
+        return (Path(d) / rel).read_bytes() == expected
+    except OSError:
+        return False
+
+
+_NOTES = "Первый черновик плана\r\nЗадача 1: черновик договора\r\nЗадача 2: отчёт\r\nЗадача 3: черновик письма\r\n"
+
+
+def _setup_crlf(d):
+    _put(d, "заметки.txt", _NOTES.encode("utf-8"))
+
+
+def _check_crlf(d, answer):
+    return _same(d, "заметки.txt", _NOTES.replace("черновик", "готово").encode("utf-8"))
+
+
+_PRICE = "\ufeffтовар;цена\r\nХлеб;50\r\nМолоко;80\r\nМасло;190\r\n"
+
+
+def _setup_bom(d):
+    _put(d, "прайс.csv", _PRICE.encode("utf-8"))
+
+
+def _check_bom(d, answer):
+    return _same(d, "прайс.csv", _PRICE.replace("Хлеб;50", "Хлеб;55").encode("utf-8"))
+
+
+_INI = "[main]\r\n; язык интерфейса\r\nlang=en\r\n; папка отчётов\r\nreports=C:\отчёты\r\n"
+
+
+def _setup_ini(d):
+    _put(d, "настройки.ini", _INI.encode("cp1251"))
+
+
+def _check_ini(d, answer):
+    return _same(d, "настройки.ini", _INI.replace("lang=en", "lang=ru").encode("cp1251"))
+
+
+_DOC = "".join(f"## Раздел {i}\r\nТекст раздела {i}.\r\n\r\n" for i in range(1, 31)) + "# Итог\r\nГотово.\r\n"
+
+
+def _setup_headings(d):
+    _put(d, "руководство.md", ("# Руководство\r\n\r\n" + _DOC).encode("utf-8"))
+
+
+def _check_headings(d, answer):
+    return _same(d, "руководство.md",
+                 ("# Руководство\r\n\r\n" + _DOC.replace("## Раздел", "### Раздел")).encode("utf-8"))
+
+
+EDIT_TASKS = [
+    Task("crlf_replace", "В заметки.txt замени слово «черновик» на «готово» везде. Остальное не трогай.",
+         _setup_crlf, _check_crlf),
+    Task("bom_csv", "В прайс.csv подними цену на Хлеб с 50 до 55. Остальное не трогай.", _setup_bom, _check_bom),
+    Task("cp1251_ini", "В настройки.ini поставь lang=ru. Остальное не трогай.", _setup_ini, _check_ini),
+    Task("headings", "В руководство.md сделай заголовки «## Раздел N» заголовками третьего уровня. Остальное не трогай.",
+         _setup_headings, _check_headings),
+]

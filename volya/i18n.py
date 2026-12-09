@@ -132,6 +132,7 @@ Volya нужна модель. Выберите любой путь и запу�
                   "проверить подключённый сервер: инструменты, кириллица, usage, окно, скорость"),
     "cmd.skills": ("list skills (markdown instructions for the model)", "список навыков (markdown-инструкции для модели)"),
     "help.aliases": ("  aliases: {names}", "  алиасы: {names}"),
+    "help.custom": ("  your commands:", "  свои команды:"),
     "help.keys": ('  Shift+Enter - new line, Enter - send, """ - text block, Tab - complete a command',
                   '  Shift+Enter - новая строка, Enter - отправить, """ - блок текста, Tab - дополнить команду'),
     "meter.speed": (" | last reply {tps:.1f} tok/s", " | последний ответ {tps:.1f} ток/с"),

@@ -93,6 +93,31 @@ Keep in mind:
 
 To avoid explaining it every time, copy the example skill [subagent.md](https://github.com/DmNep/volya/blob/master/examples/skills/subagent.md) to `~/.volya/skills/`. Next to it is [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md), on editing files and PowerShell pitfalls. Skills are not installed with the package.
 
+## Editing files
+
+Volya has no separate edit tool: the model edits files through `powershell`. In Windows PowerShell 5.1 the plain way is risky: `Set-Content` writes ANSI by default, `-Encoding utf8` adds a BOM, `>` writes UTF-16, so non-ASCII text easily breaks. The safe pattern is a short Python script that replaces exactly one occurrence:
+
+```powershell
+@'
+from pathlib import Path
+p = Path("calc.py")
+s = p.read_text(encoding="utf-8")
+old, new = "return a - b", "return a + b"
+assert s.count(old) == 1, s.count(old)
+p.write_text(s.replace(old, new), encoding="utf-8", newline="")
+'@ | python -X utf8 -
+```
+
+The `assert` stops a silent replacement of nothing or too much.
+
+The model will not choose this on its own, so tell it. One sentence in the `VOLYA.md` of your project is enough:
+
+```
+Edit files with Python, not PowerShell cmdlets: pipe a script to `python -X utf8 -` from a here-string (@'...'@), read and write with the file's own encoding and `newline=""`, and assert the number of replacements.
+```
+
+On Qwen4, four tasks with CRLF, BOM and cp1251 files, three runs each: plain `powershell` got 8 of 12 right, the same with this sentence 11 of 12. A separate `python` tool and the example skill [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) gave the same 11 of 12, but cost more tokens or code, so Volya stays with two tools. The sample is small: treat it as a direction, not a proof.
+
 ## Models and engines
 
 Volya adjusts to the model family by its name (prompt caching for Claude, `<think>` and retry of empty replies for local models, `max_completion_tokens` for newer GPT). Windows and prices are not hardcoded: they come from the server or the config. Everything can be overridden by a name mask:
@@ -110,6 +135,32 @@ Every model and tool call is written to `~/.volya/trace/<session>.jsonl` (locall
 ### Evals
 
 From a clone: `python -m evals -b strata -b sonnet [--only fix_bug] [--repeat 3]`. Seven small tasks with automatic checks, each in its own temporary folder; results go to `evals/results/`. **The model runs commands on your machine without a sandbox**, as in normal use.
+
+## Providers
+
+Any server with an OpenAI-compatible API works with `kind = "openai"`, and the Anthropic API with `kind = "anthropic"`:
+
+```toml
+[backend.openrouter]
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+model = "..."                    # a model name from the service's catalogue
+api_key_env = "OPENROUTER_API_KEY"
+```
+
+| Service | `base_url` |
+| --- | --- |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| DeepSeek | `https://api.deepseek.com/v1` |
+| OpenAI | `https://api.openai.com/v1` |
+| Ollama (local) | `http://127.0.0.1:11434/v1` |
+| LM Studio (local) | `http://127.0.0.1:1234/v1` |
+
+These cloud services have not been tested with Volya yet: check yours with `volya -b name --probe`.
+
+## Your own slash commands
+
+A markdown file in `~/.volya/commands/` or the project's `.volya/commands/` becomes a command: `review.md` is `/review`. Its text goes to the model as your message; `$ARGUMENTS` is replaced by what you type after the name (without it the arguments are added at the end). An optional header with `description` is shown in `/help`. Built-in commands win, and your own ones need the full name (Tab completes it). The model does not know about them until you call one.
 
 ## Configuration
 

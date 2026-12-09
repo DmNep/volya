@@ -16,6 +16,27 @@ model = "claude-sonnet-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
 price = [3, 15]                  # $ за 1M токенов (вход, выход) - только для счётчика
 
+# Облачные сервисы с OpenAI-совместимым API: тот же kind = "openai". Ключ - в переменной окружения.
+# [backend.openrouter]           # сотни моделей по одному ключу
+# kind = "openai"
+# base_url = "https://openrouter.ai/api/v1"
+# model = "..."                  # имя из каталога сервиса, например поставщик/модель
+# api_key_env = "OPENROUTER_API_KEY"
+# [backend.deepseek]
+# kind = "openai"
+# base_url = "https://api.deepseek.com/v1"
+# model = "..."
+# api_key_env = "DEEPSEEK_API_KEY"
+# [backend.openai]
+# kind = "openai"
+# base_url = "https://api.openai.com/v1"
+# model = "..."
+# api_key_env = "OPENAI_API_KEY"
+# [backend.ollama]               # локально
+# kind = "openai"
+# base_url = "http://127.0.0.1:11434/v1"
+# model = "..."
+
 # [profile."qwen*"]              # настройки по маске имени модели, действуют на любом бэкенде
 # context = 32768
 # max_tokens = 8192
