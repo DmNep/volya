@@ -78,6 +78,28 @@ class LoopTests(Base):
         self.assertEqual(second[-1]["role"], "tool")
 
 
+@unittest.skipUnless(WIN, "нужен PowerShell")
+class NoteTests(Base):
+    def test_note_reaches_the_model_with_the_next_step(self):
+        self.srv.replies += [fs.anthropic_tool("powershell", json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("учёл")]
+        a = self.anthropic_agent()
+        notes = ["не трогай папку data", ""]
+        a.poll_note = lambda: notes.pop(0)
+        self.assertTrue(a.ask("работай"))
+        sent = self.srv.requests[1][1]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[user note, mid-task: не трогай папку data]", sent)
+        self.assertIn("раз", sent)
+
+    def test_no_note_changes_nothing(self):
+        self.srv.replies += [fs.anthropic_tool("powershell", json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("ок")]
+        a = self.anthropic_agent()
+        a.poll_note = lambda: ""
+        a.ask("работай")
+        self.assertNotIn("user note", json.dumps(self.srv.requests[1][1]["messages"], ensure_ascii=False))
+
+
 class FailureTests(Base):
     def test_server_error_keeps_history_valid(self):
         self.srv.replies.append(("error", 500, "boom"))

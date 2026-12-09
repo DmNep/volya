@@ -272,3 +272,30 @@ class SessionCommandTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuietTests(CliBase):
+    def test_quiet_prints_only_the_answer(self):
+        self.srv.replies += [fs.openai_tool("powershell", '{"command": "echo привет"}'), fs.openai_text("готово: привет")]
+        code, out = self.main("-q", "-p", "скажи привет")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "готово: привет")
+
+    def test_quiet_error_is_printed_with_nonzero_code(self):
+        os.environ["VOLYA_BASE_URL"] = "http://127.0.0.1:9/v1"
+        code, out = self.main("-q", "-p", "x")
+        self.assertNotEqual(code, 0)
+        self.assertTrue(out.strip())
+
+    def test_task_from_stdin_arrives_intact(self):
+        self.srv.replies += [fs.openai_text("ок")]
+        task = '﻿Задача: найди "кавычки" и\nпереносы, `бэктик` и $dollar\n'
+        code, out = self.main("-q", "-p", "-", stdin=task)
+        self.assertEqual(code, 0)
+        sent = self.srv.requests[0][1]["messages"][-1]["content"]
+        self.assertEqual(sent, task.lstrip("﻿"))
+
+    def test_empty_stdin_task_is_refused(self):
+        code, out = self.main("-p", "-", stdin="  \n")
+        self.assertEqual(code, 2)
+        self.assertIn("пустая", out)

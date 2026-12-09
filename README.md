@@ -65,26 +65,28 @@ A command can be shortened to an unambiguous prefix (`/mod`) or aliased in `conf
 - **`VOLYA.md`** (or `AGENTS.md`) in the working folder goes into the system prompt: put project conventions there. The model may edit it.
 - **Skills** are markdown files in `~/.volya/skills/` and the project's `.volya/skills/` (`name.md` or `name/SKILL.md`, optional header with `name` and `description`). The model sees the index and reads a skill when it needs it.
 - **Turn undo.** `volya --undo` snapshots the working folder before each turn (a hidden git repository in `~/.volya/shadow`; your `.git` is not touched). `/undo` restores files and history. Only files inside the working folder and not in `.gitignore` are restored; effects outside it and installations cannot be undone. Undo is not enabled in a drive root or the home folder.
+- **A word while it works.** Press any key during a turn: after the current step a `note>` prompt appears, and what you type goes to the model together with the next command result (`[user note, mid-task: ...]`). Use it to correct, to ask "what are you doing?" or to forbid something. If the model answers in text only, the turn ends: say "continue".
 - **Context.** The counter shows how full the window is when the size is known (reported by the server, or `context = N` in the config). The model is asked to `reset` ahead of time (automatic threshold, or `--autocompact 0.8`; `0` turns it off). If a request still does not fit, the history is compacted and work goes on.
 
 ## Subagents and multi-agent work
 
 There is no special mechanism: the model has PowerShell, so it can start another Volya. Just say so:
 
-> Split the work from the SDD and give it to subagents, two at most. Start them with volya -p, timeout 3600.
+> Split the work from the SDD and give it to subagents, two at most. Start them with volya -q -p, timeout 3600.
 
 | How | Command | When |
 | --- | --- | --- |
-| Wait for the answer | `volya -p "task"` | short subtasks |
+| Wait for the answer | `volya -q -p "task"` | short subtasks |
 | In the background | the same with `background=true`, output goes to a log | several at once |
 | In a Windows Terminal tab | `wt -w 0 new-tab --title fox --suppressApplicationTitle powershell -NoExit -Command "volya -s fox -p 'task'"` | you want to watch and continue the conversation |
 
-**Orchestration** is the same thing with another model: a strong one plans and hands out work, cheaper ones do it. Describe the backends in `config.toml` and name them: "start workers as `volya -b qwen -p`".
+**Orchestration** is the same thing with another model: a strong one plans and hands out work, cheaper ones do it. Describe the backends in `config.toml` and name them: "start workers as `volya -q -b qwen -p`".
 
 Keep in mind:
 
 - A subagent knows only the task it was given and the `VOLYA.md` of its folder.
-- `volya -p` prints thinking and commands as well as the answer, and all of it lands in the parent's context. Ask for the result in a file if you need it clean.
+- `volya -p` prints thinking and commands as well as the answer, and all of it lands in the parent's context. With `-q` only the final answer is printed (on failure, the error), so the parent gets just the result.
+- A long task with quotes and line breaks is better passed through the pipe: `Get-Content task.md -Raw -Encoding UTF8 | volya -q -p -` (PowerShell 5.1 distorts such text in an argument).
 - A command lives 120 seconds by default, so name a timeout.
 - A limit on subagents is an agreement, not a lock. Say in the task whether a subagent may start its own.
 - Files are shared: give tasks that do not overlap, or separate folders.

@@ -33,7 +33,8 @@ class Agent:
         self._refused_summary = False
         self._save_failed = False
         self._compact_asked = False
-        self.max_steps = 0                    # предел обращений к модели за ход (0 - без предела; нужен эвалам)
+        self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
+        self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.last_reply = None
 
     # --- состояние -------------------------------------------------------
@@ -365,6 +366,10 @@ class Agent:
                 kept = compact.last_step(self.messages[:-1]) + compact.steps_of(reply.blocks, results, 6000)
                 self._reset_to(reset_to, kept)
             else:
+                note = self.poll_note() if self.poll_note else ""
+                if note:                        # пользователь вставил слово посреди работы: модель увидит его со следующим шагом
+                    results[-1]["content"] += f"\n[user note, mid-task: {note}]"
+                    self.trace("note", chars=len(note))
                 self.messages.append({"role": "user", "content": results})
                 if full and filled >= max(0.9, full + 0.1):
                     self.messages = compact.trim_old(self.messages)     # модель не послушалась, окно почти полно

@@ -1,6 +1,6 @@
 ---
 name: subagent
-description: Run another Volya as a subagent - `volya -p "task"` with timeout 3600. Read before splitting work between agents.
+description: Run another Volya as a subagent - `volya -q -p "task"` with timeout 3600. Read before splitting work between agents.
 ---
 
 # Subagents
@@ -10,10 +10,10 @@ A subagent is another Volya started with an ordinary command. There is no need t
 ## Wait for the answer
 
 ```powershell
-volya -p "task"
+volya -q -p "task"
 ```
 
-Call the `powershell` tool with `timeout` 3600: the default 120 seconds kills the subagent half way.
+`-q` prints only the final answer, so your context stays clean. Call the `powershell` tool with `timeout` 3600: the default 120 seconds kills the subagent half way.
 
 ## Several at once
 
@@ -31,12 +31,12 @@ You get no answer back: ask in the task to write the result to a file, then read
 
 - The subagent knows only what the task says (and the `VOLYA.md` of its folder). Give paths, the goal and what counts as done.
 - Say whether it may start subagents of its own. By default say it may not.
-- Keep quotes out of the task text. A long task goes into a file: `volya -p "Read task.md and do what it says"`.
-- Ask for a short final answer. Its thinking and commands are printed too and take your context.
+- A long task or one with quotes goes through the pipe: `Get-Content task.md -Raw -Encoding UTF8 | volya -q -p -`.
+- Ask for a short final answer.
 
 ## Another model
 
-`volya -b backend -p "task"` uses a backend from `~/.volya/config.toml`.
+`volya -q -b backend -p "task"` uses a backend from `~/.volya/config.toml`.
 
 ## Limits
 

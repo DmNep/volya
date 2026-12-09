@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 
@@ -133,6 +134,7 @@ def print_sessions(console):
 def parse(argv):
     p = argparse.ArgumentParser(prog="volya", description=t("cli.description"), epilog=t("cli.docs"))
     p.add_argument("-p", "--prompt", nargs="+", metavar=t("cli.task"), help=t("cli.prompt"))
+    p.add_argument("-q", "--quiet", action="store_true", help=t("cli.quiet"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))
     p.add_argument("-s", "--session", metavar=t("cli.name"), help=t("cli.session"))
     p.add_argument("--list", action="store_true", help=t("cli.list"))
@@ -153,7 +155,25 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     cfg = config.load()          # раньше разбора аргументов: язык --help берётся из конфига
     args = parse(sys.argv[1:] if argv is None else argv)
-    console = Console()
+    if not (args.quiet and args.prompt):
+        return run(cfg, args, Console(), {})
+    sink, kept = io.StringIO(), {}
+    code = run(cfg, args, Console(sink), kept)
+    # тихий режим: в stdout только ответ; при сбое - то, что накопилось (ошибка)
+    print(final_answer(kept.get("agent")) if code == 0 else sink.getvalue().strip())
+    return code
+
+
+def final_answer(agent):
+    """Текст последнего ответа модели без вызовов инструментов."""
+    for m in reversed(agent.messages if agent else []):
+        if m["role"] == "assistant":
+            blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
+            return "".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    return ""
+
+
+def run(cfg, args, console, kept):
     name = args.backend or cfg.default
     if name not in cfg.backends:
         console.line(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
@@ -182,6 +202,7 @@ def main(argv=None):
     except BackendError as e:
         report_backend_error(console, cfg.backends[name], e, args.backend)
         return 1
+    kept["agent"] = agent
     agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
     if args.undo or cfg.undo:
         reason = Shadow.unsuitable(os.getcwd())
@@ -199,7 +220,11 @@ def main(argv=None):
     app.banner()
 
     if args.prompt:
-        ok = agent.ask(" ".join(args.prompt))
+        task = sys.stdin.read().lstrip("﻿") if args.prompt == ["-"] else " ".join(args.prompt)
+        if not task.strip():
+            console.line(t("cli.empty_task"))
+            return 2
+        ok = agent.ask(task)
         console.line(agent.meter())
         return 0 if ok else 1
 
@@ -213,6 +238,18 @@ def main(argv=None):
 def interact(app):
     agent, console = app.agent, app.console
     reader = Reader(config.home() / "history", app.complete)
+
+    def poll_note():
+        """Клавиша нажата во время работы: между шагами читаем заметку и отдаём её модели."""
+        if not (reader.console and reader.console.has_pending_keydown()):
+            return ""
+        console.end()
+        try:
+            return read_message(reader, t("note.prompt")).strip()
+        except (EOFError, KeyboardInterrupt):
+            return ""
+
+    agent.poll_note = poll_note
     while True:
         set_title(window_title(os.getcwd()))     # папка могла смениться, запущенная программа - перебить подпись
         console.write("\n")
