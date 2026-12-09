@@ -252,6 +252,24 @@ def _new(app, args):
     app.console.line(t("session.new", name=app.agent.session.name))
 
 
+@command("rename")
+def _rename(app, args):
+    from .shadow import ShadowError
+    if not args.strip():
+        app.console.line(t("session.current", name=app.agent.session.name))
+        return
+    try:
+        old, new = app.agent.rename_session(args.strip())
+    except (FileExistsError, OSError, ValueError, ShadowError) as e:
+        app.console.line(t("error", error=e))
+        return
+    if old == new:
+        app.console.line(t("session.current", name=new))
+        return
+    app.console.line(t("session.renamed", old=old, name=new))
+    app.banner()
+
+
 @command("fork")
 def _fork(app, args):
     try:

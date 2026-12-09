@@ -110,6 +110,16 @@ class DispatchTests(Base):
         commands.dispatch(app, "/clear")
         self.assertEqual(app.agent.messages, [])
 
+    def test_rename(self):
+        app = self.make_app()
+        commands.dispatch(app, "/rename")
+        self.assertIn(app.agent.session.name, self.out.getvalue())
+        commands.dispatch(app, "/rename RadFox")
+        self.assertEqual(app.agent.session.name, "RadFox")
+        self.assertIn("теперь RadFox", self.out.getvalue())
+        commands.dispatch(app, "/rename RadFox")
+        self.assertEqual(self.out.getvalue().count("теперь"), 1)
+
     def test_cwd(self):
         app = self.make_app()
         old = os.getcwd()

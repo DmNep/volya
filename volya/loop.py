@@ -10,7 +10,7 @@ from . import compact, prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
 from .compact import COMPACT_PROMPT
-from .shadow import Shadow, ShadowError
+from .shadow import Shadow, ShadowError, branch_of
 
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
 
@@ -24,7 +24,8 @@ class Agent:
         self.price = price
         self.messages = []
         self.usage = {"in": 0, "out": 0, "ctx": 0}
-        self.t0 = time.time()
+        self.reply_at = None                  # старт текущего ответа модели; None — ответ уже закончен
+        self.reply_s = 0.0                    # длительность последнего ответа, вместе с его командами
         self.retry_delays = (1, 2, 4, 8)      # пауза перед каждым повтором временной ошибки
         self.sleep = time.sleep
         self.shadow = None                    # Shadow при включённом откате (--undo)
@@ -44,8 +45,9 @@ class Agent:
         money = f" | ${cost:.3f}" if cost > 0 else ""      # нулевую сумму (локальная модель) не показываем
         mx = self.context_max
         ctx = f"{u['ctx']}/{mx} tok {u['ctx'] * 100 // mx}%" if mx else f"{u['ctx']} tok"
+        spent = time.time() - self.reply_at if self.reply_at is not None else self.reply_s
         return (f"\n[context {ctx} | total in {u['in']} out {u['out']}"
-                f"{money} | {int(time.time() - self.t0)}s]")
+                f"{money} | {int(spent)}s]")
 
     @property
     def context_max(self):
@@ -100,7 +102,8 @@ class Agent:
         self.messages = []
         self.usage.update({"in": 0, "out": 0, "ctx": 0})
         self._compact_asked = False
-        self.t0 = time.time()
+        self.reply_at = None
+        self.reply_s = 0.0
 
     def open_session(self, session):
         """Переключиться на существующую сессию. -> meta журнала."""
@@ -113,8 +116,10 @@ class Agent:
 
     def new_session(self, name=None):
         session = Session(name)
-        if session.exists():
+        if not session.auto and session.exists():
             raise FileExistsError(t("session.exists", name=session.name))
+        if session.auto:
+            session.claim()
         self.save()
         self._reset_state()
         self.session = session
@@ -123,8 +128,10 @@ class Agent:
     def fork_session(self, name=None):
         """Копия текущего состояния в новую сессию, дальше работаем в копии."""
         child = Session(name)
-        if child.exists():
+        if not child.auto and child.exists():
             raise FileExistsError(t("session.exists", name=child.name))
+        if child.auto:
+            child.claim()
         self.save()
         parent, self.session = self.session, child
         try:
@@ -150,6 +157,26 @@ class Agent:
         self.usage["ctx"] = entry["ctx"]
         self.save()
         return entry["text"], created, changed
+
+    def rename_session(self, raw):
+        """Переименовать текущую сессию. -> (старое имя, новое)."""
+        from .session import clean_name
+        new = clean_name(raw)
+        if not new:
+            raise ValueError(t("session.bad_name"))
+        old = self.session.name
+        if new == old:
+            return old, new
+        if Session(new).exists() or trace.path_for(new).exists():
+            raise FileExistsError(t("session.exists", name=new))
+        if self.shadow is not None:
+            self.shadow.bind(old)
+            if branch_of(old) != branch_of(new) and self.shadow._ref(f"refs/heads/{branch_of(new)}"):
+                raise FileExistsError(t("session.exists", name=new))
+        self.session.rename_files(new)
+        if self.shadow is not None:
+            self.shadow.rename(old, new)
+        return old, new
 
     def follow_cwd(self):
         """Рабочая папка сменилась: откат должен смотреть в неё же."""
@@ -177,6 +204,7 @@ class Agent:
     # --- ход -------------------------------------------------------------
     def ask(self, text):
         """Один запрос пользователя. Возвращает False, если ход закончился ошибкой или прерыванием."""
+        self.session.claim()
         if self.shadow is not None:
             try:
                 self.shadow.bind(self.session.name)
@@ -187,20 +215,23 @@ class Agent:
         self.messages.append({"role": "user", "content": text})
         self.save()                       # запрос попадает в журнал сразу, до обращения к модели
         try:
-            self._turn()
-            return True
-        except KeyboardInterrupt:
-            self.console.end()
-            self.console.line(t("turn.interrupted"))
-        except ContextOverflow as e:
-            self.console.end()
-            self.console.line(t("turn.overflow", error=e))
-        except BackendError as e:
-            self.console.end()
-            self.console.line(t("error", error=e))
-        self.repair()
-        self.save()
-        return False
+            try:
+                self._turn()
+                return True
+            except KeyboardInterrupt:
+                self.console.end()
+                self.console.line(t("turn.interrupted"))
+            except ContextOverflow as e:
+                self.console.end()
+                self.console.line(t("turn.overflow", error=e))
+            except BackendError as e:
+                self.console.end()
+                self.console.line(t("error", error=e))
+            self.repair()
+            self.save()
+            return False
+        finally:
+            self._finish_reply()
 
     def _hint_if_full(self):
         """Ход закончился ответом, а окно почти заполнено: подсказываем пользователю про /compact."""
@@ -210,8 +241,15 @@ class Agent:
     def trace(self, kind, **fields):
         trace.write(self.session.name, kind, **fields)
 
+    def _finish_reply(self):
+        """Зафиксировать длительность ответа: ожидание у приглашения в счётчик больше не идёт."""
+        if self.reply_at is not None:
+            self.reply_s = time.time() - self.reply_at
+            self.reply_at = None
+
     def _stream(self, history=None):
         """Один вызов модели с повторами при временных ошибках (сеть, 429, 5xx, обрыв потока)."""
+        self.reply_at = time.time()       # каждый ответ со своего нуля, повторы и команды этого ответа входят в срок
         c = self.console
         delays = list(self.retry_delays)
         total = len(delays)

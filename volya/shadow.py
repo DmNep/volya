@@ -1,14 +1,16 @@
-"""Откат хода: скрытый git-репозиторий со снимками рабочей папки перед каждым ходом.
+"""Откат хода: скрытый git-репозиторий со снимком рабочей папки перед последним ходом.
 
 Репозиторий лежит в ~/.volya/shadow/<хеш папки> и не затрагивает git самого проекта.
-Снимок учитывает .gitignore проекта. Вне рабочей папки и игнорируемые файлы не откатываются.
-Стек отката хранится рядом, отдельно для каждой сессии, и переживает перезапуск.
+У каждой сессии своя ветка с одним коммитом: имя ветки — имя сессии. Переименование
+сессии переименовывает ветку и не трогает файлы проекта. Снимок учитывает .gitignore.
+Вне рабочей папки и игнорируемые файлы не откатываются.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -18,12 +20,23 @@ from .i18n import t
 from . import config
 
 TIMEOUT = 30          # секунд на снимок; большие папки (дом, диск) под откат не подходят
-DEPTH = 20            # сколько ходов можно откатить
 MAX_DIRS = 20000      # в папках крупнее пустые каталоги после отката не убираются
+_TIP = "refs/volya/tip"
+_BAD_REF = re.compile(r"[\s~^:?*\[\\]|\.\.|@\{")
 
 
 class ShadowError(Exception):
     pass
+
+
+def branch_of(session):
+    """Имя ветки снимка. Обычные имена (s7, RadFox) остаются как есть."""
+    name = session or "_"
+    if _BAD_REF.search(name) or name.endswith((".lock", ".")) or name.upper() == "HEAD":
+        name = _BAD_REF.sub("_", name).strip("._") or "_"
+        if name.upper() == "HEAD":
+            name = "_HEAD"
+    return name
 
 
 class Shadow:
@@ -32,7 +45,7 @@ class Shadow:
         digest = hashlib.sha1(str(self.workdir).lower().encode("utf-8")).hexdigest()[:12]
         self.git_dir = config.home() / "shadow" / digest
         self.session = ""
-        self.stack = []     # {n, sha, text, history, ctx, dirs}
+        self.entry = None   # один снимок: {n, sha, text, history, ctx, dirs}
         self.last = None    # запись, откаченная последней
 
     # --- проверки -----------------------------------------------------------
@@ -51,22 +64,55 @@ class Shadow:
         return self.git_dir / "volya" / f"{self.session or '_'}.json"
 
     def bind(self, session):
-        """Перейти на стек этой сессии."""
+        """Перейти на снимок этой сессии."""
         if session == self.session:
             return
         self.session = session
         try:
-            self.stack = json.loads(self._stack_file().read_text(encoding="utf-8"))
+            data = json.loads(self._stack_file().read_text(encoding="utf-8"))
+            self.entry = data[-1] if isinstance(data, list) and data else data if isinstance(data, dict) else None
         except (OSError, ValueError):
-            self.stack = []
+            self.entry = None
 
     def _persist(self):
         try:
             path = self._stack_file()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(self.stack, ensure_ascii=False), encoding="utf-8")
+            path.write_text(json.dumps(self.entry, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass                    # откат останется только до перезапуска
+
+    def _ref(self, name):
+        if not (self.git_dir / "HEAD").exists():
+            return ""
+        return self._git("rev-parse", "-q", "--verify", name, check=False).strip()
+
+    def _commit(self, message):
+        """Коммит текущего дерева в ветку сессии, не переключая рабочую папку."""
+        self._git("add", "-A", "--ignore-errors", check=False)
+        tree = self._git("write-tree").strip()
+        parent = self._ref(_TIP)
+        args = ["commit-tree", tree]
+        if parent:
+            args += ["-p", parent]
+        sha = self._git(*args, "-m", message).strip()
+        branch = f"refs/heads/{branch_of(self.session)}"
+        self._git("update-ref", _TIP, sha)
+        self._git("update-ref", branch, sha)
+        return sha
+
+    def rename(self, old, new):
+        """Ветка и файл снимка получают новое имя сессии. Файлы проекта не трогаются."""
+        self.bind(old)
+        old_b, new_b = branch_of(old), branch_of(new)
+        if old_b != new_b and self._ref(f"refs/heads/{new_b}"):
+            raise FileExistsError(t("session.exists", name=new))
+        if old_b != new_b and self._ref(f"refs/heads/{old_b}"):
+            self._git("branch", "-m", old_b, new_b)
+        src = self.git_dir / "volya" / f"{old or '_'}.json"
+        if src.exists():
+            src.replace(self.git_dir / "volya" / f"{new or '_'}.json")
+        self.session = new
 
     # --- git ----------------------------------------------------------------
     def _git(self, *args, check=True, timeout=TIMEOUT):
@@ -98,15 +144,11 @@ class Shadow:
 
     # --- снимки ---------------------------------------------------------------
     def snapshot(self, n_messages, history=None, ctx=0, text=""):
-        """Снимок папки перед ходом вместе с тем, что нужно вернуть в истории."""
+        """Один снимок папки перед ходом. Предыдущий снимок этой сессии заменяется."""
         self._ensure()
-        self._git("add", "-A", "--ignore-errors", check=False)
-        self._git("commit", "-q", "--allow-empty", "--no-verify", "-m",
-                  f"turn after {n_messages} messages [{self.session}]")
-        sha = self._git("rev-parse", "HEAD").strip()
-        self.stack.append({"n": n_messages, "sha": sha, "history": history, "ctx": ctx, "text": text,
-                           "dirs": self._dirs()})
-        del self.stack[:-DEPTH]
+        sha = self._commit(f"turn after {n_messages} messages [{self.session}]")
+        self.entry = {"n": n_messages, "sha": sha, "history": history, "ctx": ctx, "text": text,
+                      "dirs": self._dirs()}
         self._persist()
         return sha
 
@@ -125,13 +167,14 @@ class Shadow:
 
     def restore_last(self):
         """Возвращает папку к состоянию перед последним ходом. -> (n_messages, создано_удалено, изменено)."""
-        if not self.stack:
+        if not self.entry:
             raise ShadowError(t("undo.nothing"))
-        entry = self.stack[-1]
+        entry = self.entry
         sha = entry["sha"]
-        later = self._git("log", "--format=%s", f"{sha}..HEAD").splitlines()
-        if any(not s.endswith(f"[{self.session}]") for s in later):
-            raise ShadowError(t("undo.other_session"))
+        if self._ref(_TIP):
+            later = self._git("log", "--format=%s", f"{sha}..{_TIP}").splitlines()
+            if any(not s.endswith(f"[{self.session}]") for s in later):
+                raise ShadowError(t("undo.other_session"))
         self._git("add", "-A", "--ignore-errors", check=False)         # индекс = текущее состояние
         diff = ("diff", "--cached", "--no-renames", "--name-only")     # переименование = удаление + новый файл
         added = [x for x in self._git(*diff, "--diff-filter=A", sha).split("\n") if x]
@@ -143,7 +186,8 @@ class Shadow:
                 pass
         self._remove_new_dirs(added, entry.get("dirs"))
         self._git("checkout", sha, "--", ".", check=bool(self._git("ls-tree", "--name-only", sha).strip()))
-        # снимок остаётся в репозитории, но из стека убираем: он больше не нужен для отката
-        self.last = self.stack.pop()
+        # коммит остаётся в репозитории, но повторный /undo уже некуда откатывать
+        self.last = entry
+        self.entry = None
         self._persist()
         return entry["n"], len(added), len(changed)

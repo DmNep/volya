@@ -81,7 +81,7 @@ class ShadowTests(ShadowBase):
         self.assertEqual(self.r("build.log"), "после")          # игнорируемые файлы не откатываются
         self.assertTrue((self.work / "other.log").exists())
 
-    def test_stack_of_snapshots(self):
+    def test_only_the_last_snapshot_is_kept(self):
         sh = Shadow(self.work)
         sh.snapshot(0)
         self.w("a.txt", "v1")
@@ -89,10 +89,21 @@ class ShadowTests(ShadowBase):
         self.w("a.txt", "v2")
         self.assertEqual(sh.restore_last()[0], 2)
         self.assertEqual(self.r("a.txt"), "v1")
-        self.assertEqual(sh.restore_last()[0], 0)
-        self.assertEqual(self.r("a.txt"), "один")
         with self.assertRaises(ShadowError):
             sh.restore_last()
+
+    def test_rename_moves_the_branch_and_undo_still_works(self):
+        sh = Shadow(self.work)
+        sh.bind("s7")
+        sh.snapshot(0)
+        self.w("a.txt", "правка")
+        sh.rename("s7", "RadFox")
+        self.assertTrue(sh._ref("refs/heads/RadFox"))
+        self.assertFalse(sh._ref("refs/heads/s7"))
+        sh2 = Shadow(self.work)
+        sh2.bind("RadFox")
+        sh2.restore_last()
+        self.assertEqual(self.r("a.txt"), "один")
 
     def test_project_git_repo_is_untouched(self):
         git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -178,8 +189,6 @@ class AgentUndoTests(ShadowBase):
         self.assertEqual(a.undo_turn()[0], "второй")
         self.assertEqual(len(a.messages), 4)
         self.assertEqual(self.r("a.txt"), "между ходами")
-        self.assertEqual(a.undo_turn()[0], "первый")
-        self.assertEqual(self.r("a.txt"), "один")
         with self.assertRaises(ShadowError):
             a.undo_turn()
 

@@ -1,8 +1,9 @@
 import json
 import sys
 import unittest
+from unittest import mock
 
-from volya.backends import BackendError
+from volya.backends import BackendError, Reply
 from volya.loop import Agent
 from volya.session import Session
 
@@ -147,6 +148,35 @@ class FailureTests(Base):
         self.assertNotIn("$", a.meter())
         a.price = (3.0, 15.0)
         self.assertIn("$0.000", a.meter())          # цена задана, но сумма ещё мала: уже показываем
+
+    def test_meter_counts_each_reply(self):
+        clock = [1000.0]
+        calls = {"n": 0}
+
+        class Stub:
+            model = "m"
+
+            def stream(self, *a, **k):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise BackendError("later", status=503, retryable=True)
+                clock[0] += 4 if calls["n"] == 2 else 2
+                if calls["n"] == 2:
+                    return Reply([{"type": "tool_use", "id": "1", "name": "nope", "input": {}}],
+                                 10, 2, "tool_use", 4)
+                return Reply([{"type": "text", "text": "готово"}], 20, 3, "end_turn", 2)
+
+        a = Agent(Stub(), self.console, Session())
+        a.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        with mock.patch("volya.loop.time.time", lambda: clock[0]):
+            self.assertIn("| 0s]", a.meter())
+            a.ask("x")
+            tool = next(b["content"] for m in a.messages if m["role"] == "user" and isinstance(m["content"], list)
+                        for b in m["content"] if b["type"] == "tool_result")
+            self.assertIn("| 5s]", tool)            # 1 с паузы повтора и 4 с ответа с командой
+            self.assertIn("| 2s]", a.meter())       # второй ответ со своего нуля
+            clock[0] += 100
+            self.assertIn("| 2s]", a.meter())       # пауза у приглашения не прибавляется
 
 
 if __name__ == "__main__":

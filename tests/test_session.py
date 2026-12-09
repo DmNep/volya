@@ -86,8 +86,25 @@ class JournalTests(Base):
     def test_names(self):
         self.assertEqual(clean_name('a:b/c*d?'), "a_b_c_d_")
         self.assertEqual(clean_name("  моя сессия.  "), "моя сессия")
-        self.assertRegex(Session(None).name, r"^\d{8}-\d{6}$")
-        self.assertRegex(Session("///").name, r"^_+$|^\d{8}-\d{6}$")
+        self.assertEqual(Session("RadFox").name, "RadFox")
+        self.assertRegex(Session("///").name, r"^_+$")
+        first, second = Session(None), Session(None)
+        first.claim()
+        second.claim()
+        self.assertEqual((first.name, second.name), ("s1", "s2"))
+        self.assertTrue(first.path.exists() and second.path.exists())
+        self.assertNotEqual(first.path, second.path)
+
+    def test_rename_moves_journal_and_trace(self):
+        from volya import trace
+        s = Session("s7")
+        s.sync([U("привет")], {"in": 0, "out": 0, "ctx": 0}, {})
+        trace.write("s7", "note", text="x")
+        s.rename_files("RadFox")
+        self.assertEqual((s.name, Session("s7").exists()), ("RadFox", False))
+        self.assertEqual(Session("RadFox").load()[0], [U("привет")])
+        self.assertTrue(trace.path_for("RadFox").exists())
+        self.assertFalse(trace.path_for("s7").exists())
 
     def test_all_last_info(self):
         a = Session("старая")

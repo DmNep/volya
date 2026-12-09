@@ -36,6 +36,18 @@ def clean_name(name):
     return name[:80]
 
 
+def _auto_name():
+    """Самое короткое свободное имя: s1, s2, s3."""
+    taken = set()
+    folder = sessions_dir()
+    if folder.is_dir():
+        taken = {p.stem for p in folder.glob("*.jsonl")}
+    n = 1
+    while f"s{n}" in taken:
+        n += 1
+    return f"s{n}"
+
+
 def replay(lines):
     """Строки журнала -> (сообщения, usage, meta)."""
     messages, usage, meta = [], {}, {}
@@ -62,10 +74,13 @@ def _read_lines(path):
 
 class Session:
     def __init__(self, name=None):
-        self.name = clean_name(name) if name else time.strftime("%Y%m%d-%H%M%S")
+        self.auto = not name
+        self.name = clean_name(name) if name else _auto_name()
         if not self.name:
-            self.name = time.strftime("%Y%m%d-%H%M%S")
+            self.auto = True
+            self.name = _auto_name()
         self.path = sessions_dir() / (self.name + ".jsonl")
+        self._claimed = False
         self._persisted = []        # сообщения, уже лежащие в журнале (сравниваем по идентичности)
         self._usage = None
         self._meta = None
@@ -73,6 +88,43 @@ class Session:
 
     def exists(self):
         return self.path.exists()
+
+    def claim(self):
+        """Занять автоимя файлом. Если его уже забрали, берётся следующее."""
+        if not self.auto or self._claimed:
+            return self.name
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        while True:
+            self.path = sessions_dir() / (self.name + ".jsonl")
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                self._claimed = True
+                return self.name
+            except FileExistsError:
+                self.name = _auto_name()
+
+    def release(self):
+        """Пустая сессия, которую только что заняли и не использовали, не остаётся на диске."""
+        if not (self.auto and self._claimed):
+            return
+        try:
+            if self.path.exists() and self.path.stat().st_size == 0:
+                self.path.unlink()
+        except OSError:
+            pass
+
+    def rename_files(self, new):
+        """Переносит журнал и трассировку. Имя уже проверено и ещё не занято."""
+        from . import trace
+        dest = sessions_dir() / (new + ".jsonl")
+        src_t, dst_t = trace.path_for(self.name), trace.path_for(new)
+        if self.path.exists() and self.path != dest:
+            os.replace(self.path, dest)
+        if src_t.exists() and src_t != dst_t:
+            dst_t.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src_t, dst_t)
+        self.name, self.path, self.auto = new, dest, False
 
     # --- запись -----------------------------------------------------------
     def sync(self, messages, usage, meta=None):
@@ -131,8 +183,10 @@ class Session:
     def fork(self, new_name=None):
         """Новая сессия с копией текущего состояния (журнал родителя не трогается)."""
         child = Session(new_name)
-        if child.exists():
+        if not child.auto and child.exists():
             raise FileExistsError(t("session.exists", name=child.name))
+        if child.auto:
+            child.claim()
         messages, usage, meta = self.load() if self.exists() else ([], {}, {})
         meta = {k: v for k, v in meta.items() if k in ("backend", "model")}
         meta["forked_from"] = self.name

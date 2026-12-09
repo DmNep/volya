@@ -197,42 +197,49 @@ def run(cfg, args, console, kept):
     session, code = pick_session(args, console)
     if code:
         return code
+    fresh = not session.exists()
+    agent = None
     try:
-        agent = build_agent(cfg, name, args.model, console, session)
-    except BackendError as e:
-        report_backend_error(console, cfg.backends[name], e, args.backend)
-        return 1
-    kept["agent"] = agent
-    agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
-    if args.undo or cfg.undo:
-        reason = Shadow.unsuitable(os.getcwd())
-        if reason:
-            console.line(t("cli.undo_off", reason=reason))
-        else:
-            agent.shadow = Shadow()
-        agent.undo_wanted = True
-    if session.exists():
-        messages, usage, meta = session.load()
-        agent.restore(messages, usage)
-        console.line(t("cli.resume", name=session.name, n=len(messages)))
-        commands.warn_other_folder(console, meta)
-    app = App(cfg, agent, console)
-    app.banner()
+        if session.auto and fresh:
+            session.claim()
+        try:
+            agent = build_agent(cfg, name, args.model, console, session)
+        except BackendError as e:
+            report_backend_error(console, cfg.backends[name], e, args.backend)
+            return 1
+        kept["agent"] = agent
+        agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
+        if args.undo or cfg.undo:
+            reason = Shadow.unsuitable(os.getcwd())
+            if reason:
+                console.line(t("cli.undo_off", reason=reason))
+            else:
+                agent.shadow = Shadow()
+            agent.undo_wanted = True
+        if not fresh:
+            messages, usage, meta = session.load()
+            agent.restore(messages, usage)
+            console.line(t("cli.resume", name=session.name, n=len(messages)))
+            commands.warn_other_folder(console, meta)
+        app = App(cfg, agent, console)
+        app.banner()
 
-    if args.prompt:
-        task = sys.stdin.read().lstrip("﻿") if args.prompt == ["-"] else " ".join(args.prompt)
-        if not task.strip():
-            console.line(t("cli.empty_task"))
-            return 2
-        ok = agent.ask(task)
-        console.line(agent.meter())
-        return 0 if ok else 1
+        if args.prompt:
+            task = sys.stdin.read().lstrip("﻿") if args.prompt == ["-"] else " ".join(args.prompt)
+            if not task.strip():
+                console.line(t("cli.empty_task"))
+                return 2
+            ok = agent.ask(task)
+            console.line(agent.meter())
+            return 0 if ok else 1
 
-    old_title = get_title()
-    try:
-        return interact(app)
+        old_title = get_title()
+        try:
+            return interact(app)
+        finally:
+            set_title(old_title)
     finally:
-        set_title(old_title)
+        (agent.session if agent is not None else session).release()
 
 
 def interact(app):
