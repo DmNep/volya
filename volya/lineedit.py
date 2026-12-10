@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import unicodedata
 from dataclasses import dataclass
@@ -31,6 +32,22 @@ SHIFT, LCTRL, RCTRL, LALT, RALT = 0x10, 0x08, 0x04, 0x02, 0x01
 CTRL, ALT = LCTRL | RCTRL, LALT | RALT
 
 
+GHOST = "\x1b[90m"   # серое предложение в пустой строке ввода
+RESET = "\x1b[0m"
+_OFFER_MAX = 72
+_LEAD = re.compile(r"^(?:[-*]|\d+[.)])\s+")
+# первое слово — действие, которое пользователь мог бы отправить. Вопрос и готовый результат сюда не входят.
+_EN = frozenset("start continue run open show fix add check commit write read test build stop rename undo retry".split())
+_IMPERATIVE = frozenset("""
+продолжай продолжи продолжите запусти запустите открой откройте покажи покажите
+сделай сделайте напиши напишите проверь проверьте добавь добавьте убери уберите
+исправь исправьте начни начните собери соберите поставь поставьте скачай скачайте
+найди найдите удали удалите включи включите выключи выключите посмотри посмотрите
+объясни объясните сравни сравните отправь отправьте повтори повторите верни верните
+откати откатите
+""".split())
+
+
 def cell_width(s):
     w = 0
     for ch in s:
@@ -38,6 +55,82 @@ def cell_width(s):
             continue
         w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
     return w
+
+
+def clip_width(s, width):
+    """Обрезать строку по ширине ячеек. Хвост, который не влез, заменяется на многоточие."""
+    if width <= 0 or not s:
+        return ""
+    if cell_width(s) <= width:
+        return s
+    ell = "…"
+    limit = width - cell_width(ell)
+    if limit <= 0:
+        return ell if cell_width(ell) <= width else ""
+    out, w = [], 0
+    for ch in s:
+        cw = cell_width(ch)
+        if w + cw > limit:
+            break
+        out.append(ch)
+        w += cw
+    return "".join(out) + ell
+
+
+def reply_text(messages):
+    """Текст последнего ответа модели. Вызовы инструментов не считаются."""
+    for m in reversed(messages or []):
+        if m.get("role") != "assistant":
+            continue
+        content = m.get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        else:
+            continue
+        if text.strip():
+            return text
+    return ""
+
+
+def _last_phrase(text):
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    line = _LEAD.sub("", lines[-1]).strip()
+    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+", line) if c.strip()]
+    phrase = chunks[-1] if chunks else line
+    phrase = phrase.strip(" \t\"'«»“”")
+    if phrase.endswith((".", "!")):
+        phrase = phrase[:-1].rstrip()
+    return phrase
+
+
+def _is_action(phrase):
+    words = phrase.split()
+    if not words:
+        return False
+    first = words[0].strip(".,;:").lower().replace("ё", "е")
+    if first in {"давай", "давайте", "lets", "let's"}:
+        return len(words) > 1 and _is_action(" ".join(words[1:]))
+    if first in _EN or first in _IMPERATIVE:
+        return True
+    # перед «ть» гласная: «начать», «открыть». «скорость» и «часть» так не кончаются
+    return bool(re.fullmatch(r"[а-я-]+(?:[аеиоуыэюя]ть|ти|чь|ться)", first))
+
+
+def offer(text):
+    """Короткая фраза в конце ответа, которую можно подставить в строку ввода.
+
+    Пустая строка, если конец ответа — вопрос, пояснение или уже готовый результат.
+    """
+    phrase = _last_phrase(text)
+    if not phrase or "?" in phrase or phrase.endswith(":") or not 2 <= len(phrase) <= _OFFER_MAX:
+        return ""
+    if phrase.startswith("/"):
+        return phrase
+    return phrase if _is_action(phrase) else ""
 
 
 # --- буфер ---------------------------------------------------------------
@@ -200,11 +293,12 @@ class Key:
 
 
 class Editor:
-    def __init__(self, history=None, completer=None):
+    def __init__(self, history=None, completer=None, ghost=""):
         self.buf = Buffer()
         self.history = history or History()
         self.completer = completer          # (префикс без «/») -> список имён
         self.hint = []                      # кандидаты для подсказки при Tab
+        self.ghost = ghost or ""           # серое предложение; в буфер попадает только по Tab
 
 
 def _printable(ch):
@@ -255,6 +349,9 @@ def apply_key(ed, key, paste=False):
     if vk == VK_TAB or ch == "\t":
         if paste:
             b.insert("    ")
+            return None
+        if ed.ghost and not b.text:
+            b.set(ed.ghost)                 # принять серое предложение: оно становится обычным текстом
             return None
         return _complete(ed)
     if vk == VK_ESCAPE:
@@ -309,10 +406,11 @@ def _complete(ed):
 
 # --- отрисовка -----------------------------------------------------------
 
-def render(text, pos, cols, prev_row=0, prompt=PROMPT):
+def render(text, pos, cols, prev_row=0, prompt=PROMPT, ghost=""):
     """Строка ANSI-последовательностей для перерисовки блока ввода.
 
     prev_row - строка блока (от его верха), на которой стоит курсор терминала сейчас.
+    ghost рисуется серым только в пустой строке и в ширину окна не переносится.
     Возвращает (последовательность, новая строка курсора, всего строк блока).
     """
     cols = max(cols, 4)
@@ -325,8 +423,13 @@ def render(text, pos, cols, prev_row=0, prompt=PROMPT):
     rows = []
     for i, line in enumerate(lines):
         shown = line.replace("\t", "    ")
+        gray = ""
+        if ghost and text == "" and i == 0:
+            gray = clip_width(ghost, cols - cell_width(prefixes[i]))
         out.append(prefixes[i] + shown)
-        rows.append(max(1, ceil(cell_width(prefixes[i] + shown) / cols)))
+        if gray:
+            out.append(GHOST + gray + RESET)
+        rows.append(max(1, ceil(cell_width(prefixes[i] + shown + gray) / cols)))
         if i < len(lines) - 1:
             out.append("\r\n")
     total = sum(rows)
@@ -477,15 +580,15 @@ class Reader:
     def rich(self):
         return self.console is not None
 
-    def read(self, prompt=PROMPT):
+    def read(self, prompt=PROMPT, ghost=""):
         """Возвращает введённый текст; EOFError - пользователь вышел (Ctrl+C/Ctrl+D на пустой строке)."""
         if not self.console:
             return input(prompt)
-        ed = Editor(self.history, self.completer)
+        ed = Editor(self.history, self.completer, ghost)
         out = sys.stdout
         with self.console as con:
             row = 0
-            seq, row, total = render("", 0, _terminal_cols(), 0, prompt)
+            seq, row, total = render("", 0, _terminal_cols(), 0, prompt, ghost)
             out.write(seq)
             out.flush()
             while True:
@@ -504,7 +607,7 @@ class Reader:
                     below = total - 1 - row
                     out.write((f"\x1b[{below}B" if below else "") + "\r\n" + "  ".join("/" + n for n in ed.hint) + "\r\n")
                     row = 0
-                seq, row, total = render(ed.buf.text, ed.buf.pos, _terminal_cols(), row, prompt)
+                seq, row, total = render(ed.buf.text, ed.buf.pos, _terminal_cols(), row, prompt, ed.ghost)
                 out.write(seq)
                 out.flush()
             # курсор под блок
@@ -516,9 +619,9 @@ class Reader:
         return text
 
 
-def read_message(reader, prompt=PROMPT):
+def read_message(reader, prompt=PROMPT, ghost=""):
     """Сообщение пользователя с поддержкой блока между тройными кавычками."""
-    text = reader.read(prompt)
+    text = reader.read(prompt, ghost)
     stripped = text.strip()
     if not stripped.startswith('"""'):
         return text

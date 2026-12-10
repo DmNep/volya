@@ -4,6 +4,7 @@ import re
 from volya.lineedit import cell_width
 
 CSI = re.compile(r"\x1b\[(\d*)([ABCDGJK])")
+SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class Term:
@@ -26,6 +27,10 @@ class Term:
     def feed(self, s):
         i = 0
         while i < len(s):
+            color = SGR.match(s, i)
+            if color:
+                i = color.end()
+                continue
             m = CSI.match(s, i)
             if m:
                 n = int(m.group(1)) if m.group(1) else 1

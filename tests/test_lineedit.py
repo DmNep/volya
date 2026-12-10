@@ -4,7 +4,8 @@ from pathlib import Path
 
 from volya import lineedit as le
 from volya.lineedit import (ALT, CTRL, EOF, HINT, SHIFT, SUBMIT, VK_BACK, VK_DOWN, VK_LEFT, VK_RETURN,
-                            VK_RIGHT, VK_TAB, VK_UP, Buffer, Editor, History, Key, apply_key, read_message, render)
+                            VK_RIGHT, VK_TAB, VK_UP, Buffer, Editor, History, Key, apply_key, offer, read_message,
+                            render, reply_text)
 
 from .termsim import Term
 
@@ -176,7 +177,7 @@ class FakeReader:
         self.lines = list(lines)
         self.prompts = []
 
-    def read(self, prompt):
+    def read(self, prompt, ghost=""):
         self.prompts.append(prompt)
         return self.lines.pop(0)
 
@@ -259,6 +260,68 @@ class RenderTests(unittest.TestCase):
         seq, row, _ = render("a\nb!", 4, 30, row)
         term.feed(seq)
         self.assertEqual(term.lines(), ["ответ модели", "> a", "· b!"])
+
+    def test_ghost_sits_in_the_empty_line_and_cursor_stays_at_the_start(self):
+        term = Term(40)
+        seq, row, _ = render("", 0, 40, 0, ghost="Начать с первого пункта")
+        term.feed(seq)
+        self.assertEqual(term.lines(), ["> Начать с первого пункта"])
+        self.assertEqual((term.r, term.c, row), (0, 2, 0))
+        seq, row, _ = render("я", 1, 40, row, ghost="Начать с первого пункта")
+        term.feed(seq)
+        self.assertEqual(term.lines(), ["> я"])
+        self.assertEqual((term.r, term.c), (0, 3))
+
+    def test_long_ghost_stays_on_one_line(self):
+        term = Term(12)
+        seq, _, total = render("", 0, 12, 0, ghost="Начать с первого пункта плана")
+        term.feed(seq)
+        self.assertEqual(total, 1)
+        self.assertEqual(term.lines(), ["> Начать с …"])
+        self.assertEqual((term.r, term.c), (0, 2))
+
+
+class GhostKeyTests(unittest.TestCase):
+    def test_tab_accepts_ghost_and_typing_discards_it_until_the_line_is_empty(self):
+        ed = Editor(ghost="Начать с первого пункта")
+        self.assertEqual(apply_key(ed, ENTER), SUBMIT)
+        self.assertEqual(ed.buf.text, "")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual((ed.buf.text, ed.buf.pos), ("Начать с первого пункта", len("Начать с первого пункта")))
+        ed = Editor(ghost="Начать с первого пункта")
+        typed(ed, "а")
+        self.assertEqual(ed.buf.text, "а")
+        apply_key(ed, Key(VK_BACK, "\x08"))
+        self.assertEqual(ed.buf.text, "")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual(ed.buf.text, "Начать с первого пункта")
+
+    def test_tab_still_completes_slash_commands(self):
+        ed = Editor(completer=lambda p: ["help"], ghost="Начать")
+        typed(ed, "/he")
+        apply_key(ed, Key(VK_TAB, "\t"))
+        self.assertEqual(ed.buf.text, "/help ")
+
+
+class OfferTests(unittest.TestCase):
+    def test_last_action_is_the_offer(self):
+        text = "План из трёх шагов готов.\nНачать с первого пункта."
+        self.assertEqual(offer(text), "Начать с первого пункта")
+
+    def test_question_and_finished_result_are_not_offers(self):
+        self.assertEqual(offer("Хотите, прогоню OCR по скриншоту?"), "")
+        self.assertEqual(offer("Готово — скриншот сохранён."), "")
+        self.assertEqual(offer("Скорость света в вакууме — 299 792 458 м/с."), "")
+
+    def test_reply_text_skips_a_trailing_tool_call(self):
+        messages = [
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "Сначала проверю окно.\nОткрыть блокнот"},
+                {"type": "tool_use", "id": "1", "name": "powershell", "input": {}},
+            ]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]},
+        ]
+        self.assertEqual(offer(reply_text(messages)), "Открыть блокнот")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from . import __version__, commands, config, probe, profiles
 from .backends import BackendError, make
 from .commands import Quit
 from .i18n import t
-from .lineedit import Reader, read_message
+from .lineedit import Reader, offer, read_message, reply_text
 from .loop import Agent
 from .session import Session
 from .shadow import Shadow
@@ -261,7 +261,7 @@ def interact(app):
         set_title(window_title(os.getcwd()))     # папка могла смениться, запущенная программа - перебить подпись
         console.write("\n")
         try:
-            text = read_message(reader)
+            text = read_message(reader, ghost=offer(reply_text(agent.messages)))
         except (EOFError, KeyboardInterrupt):
             return 0
         if not text.strip():
