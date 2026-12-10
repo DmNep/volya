@@ -120,17 +120,40 @@ def _is_action(phrase):
     return bool(re.fullmatch(r"[а-я-]+(?:[аеиоуыэюя]ть|ти|чь|ться)", first))
 
 
+def _choice(text):
+    """Первый пункт списка в конце ответа: модель предлагает, что делать дальше."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    items, seen = [], False
+    for ln in reversed(lines):
+        m = re.match(r"^\d+[.)]\s+(.*\S)", ln)
+        if m:
+            seen = True
+            items.append(m.group(1).strip().rstrip("."))
+        elif seen:
+            break
+    items.reverse()
+    for item in items:
+        if item.lower().startswith(("что-то другое", "something else")):
+            continue
+        head = re.split(r"\s+[—–-]\s+", item, maxsplit=1)[0].strip().rstrip(".")
+        return head or item
+    return ""
+
+
 def offer(text):
     """Короткая фраза в конце ответа, которую можно подставить в строку ввода.
 
     Пустая строка, если конец ответа — вопрос, пояснение или уже готовый результат.
+    Список вариантов в конце важнее: берётся первый конкретный пункт.
     """
     phrase = _last_phrase(text)
-    if not phrase or "?" in phrase or phrase.endswith(":") or not 2 <= len(phrase) <= _OFFER_MAX:
-        return ""
-    if phrase.startswith("/"):
-        return phrase
-    return phrase if _is_action(phrase) else ""
+    if phrase and "?" not in phrase and not phrase.endswith(":") and 2 <= len(phrase) <= _OFFER_MAX:
+        if phrase.startswith("/") or _is_action(phrase):
+            return phrase
+    choice = _choice(text)
+    if choice and "?" not in choice and 2 <= len(choice) <= _OFFER_MAX:
+        return choice
+    return ""
 
 
 # --- буфер ---------------------------------------------------------------

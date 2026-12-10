@@ -1,4 +1,4 @@
-# Volya + Qwen4 на локальном Strata (GTX 1070). Запускать из папки, в которой нужно работать.
+﻿# Volya + Qwen4 на локальном Strata (GTX 1070). Запускать из папки, в которой нужно работать.
 # Аргументы передаются в volya: .\run-qwen4.ps1 -p "задача"   или   .\run-qwen4.ps1 -c
 $base = "http://127.0.0.1:8094/v1"
 try { $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$base/models" }

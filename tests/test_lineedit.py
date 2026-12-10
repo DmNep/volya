@@ -308,6 +308,13 @@ class OfferTests(unittest.TestCase):
         text = "План из трёх шагов готов.\nНачать с первого пункта."
         self.assertEqual(offer(text), "Начать с первого пункта")
 
+    def test_first_choice_is_the_offer_when_the_ending_only_asks(self):
+        text = ("Что делать? Варианты:\n"
+                "1. Я больше не трогаю GPU вообще — ты сам гоняешь стресс-тест.\n"
+                "2. Что-то другое.\n"
+                "Скажи, как продолжить.")
+        self.assertEqual(offer(text), "Я больше не трогаю GPU вообще")
+
     def test_question_and_finished_result_are_not_offers(self):
         self.assertEqual(offer("Хотите, прогоню OCR по скриншоту?"), "")
         self.assertEqual(offer("Готово — скриншот сохранён."), "")
