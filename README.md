@@ -2,7 +2,7 @@
 
 [Русская версия](https://github.com/DmNep/volya/blob/master/README.ru.md)
 
-*Volya* (Russian *воля*, "free will") is a minimal coding agent for Windows. A small package: Python standard library only, no dependencies, no WSL.
+*Volya* (Russian *воля*, "free will") Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies, no WSL.
 
 The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context.
 
