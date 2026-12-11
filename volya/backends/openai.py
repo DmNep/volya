@@ -6,17 +6,20 @@ import time
 import urllib.error
 import urllib.request
 
+from .. import images
 from ..i18n import t
 from .base import (BackendError, Reply, ThinkSplitter, _noop, open_stream, parse_args, sse_events,
                    truncated)
 
 
-def to_openai(system, messages):
+def to_openai(system, messages, vision=False):
     """История в формате Anthropic -> сообщения chat/completions."""
     out = [{"role": "system", "content": system}]
     for m in messages:
         c = m["content"]
         if isinstance(c, str):
+            if vision and m["role"] == "user":
+                c = images.openai_content(c)
             out.append({"role": m["role"], "content": c})
         elif m["role"] == "assistant":
             text = "".join(b["text"] for b in c if b["type"] == "text")
@@ -52,6 +55,7 @@ class OpenAIBackend:
         self.cache = False
         self.extra = {}
         self.effort = ""               # уровень размышления: передаётся как есть, пусто - не отправляется
+        self.vision = False            # картинки вкладываются, только если профиль модели включил зрение
 
     def describe(self):
         return f"{self.model or '?'} @ {self.base_url}"
@@ -88,7 +92,7 @@ class OpenAIBackend:
         t0 = time.time()
         body = {"model": self.model, self.max_tokens_field: self.max_tokens, "stream": True,
                 "stream_options": {"include_usage": True},
-                "messages": to_openai(system, messages),
+                "messages": to_openai(system, messages, self.vision),
                 "tools": [{"type": "function", "function": {
                     "name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
                     for t in tools]}

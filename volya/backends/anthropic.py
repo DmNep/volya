@@ -8,6 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from .. import images
 from ..i18n import t
 from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
 
@@ -29,6 +30,7 @@ class AnthropicBackend:
         self.max_tokens_field = "max_tokens"
         self.extra = {}
         self.effort = ""               # уровень размышления: передаётся как есть, пусто - не отправляется
+        self.vision = False            # картинки вкладываются, только если профиль модели включил зрение
 
     def describe(self):
         return f"{self.model} @ {self.base_url}"
@@ -67,6 +69,8 @@ class AnthropicBackend:
 
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()
+        if self.vision:
+            messages = images.for_anthropic(messages)
         body = {"model": self.model, "max_tokens": self.max_tokens, "stream": True,
                 "system": system, "tools": tools, "messages": messages}
         if self.cache:

@@ -210,6 +210,8 @@ Volya нужна модель. Выберите любой путь и запу�
                       "[контекст переполнен] {error}\n  Сжать не удалось. Начните заново (/new, прежняя сессия "
                       "сохранится) или очистите историю (/clear); проверьте context в config.toml."),
     "turn.full": ("[context {percent}%: /compact frees space]", "[контекст {percent}%: /compact освободит место]"),
+    "image.too_big": ("[{name} is over 1.5 MB, so only the path was sent]",
+                      "[{name} больше 1,5 МБ, поэтому ушёл только путь]"),
     "turn.retry": ("[retry {n}/{total} in {wait}s: {error}]", "[повтор {n}/{total} через {wait}с: {error}]"),
     "turn.compacting": ("[context overflow: compacting history]", "[контекст переполнен: сжимаю историю]"),
     "turn.no_summary": ("the model gave no usable summary", "модель не дала пригодного резюме"),

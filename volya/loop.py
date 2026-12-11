@@ -6,7 +6,7 @@ import re
 import time
 
 from .i18n import t
-from . import compact, prompt, tools, trace
+from . import compact, images, prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
 from .compact import COMPACT_PROMPT
@@ -214,6 +214,9 @@ class Agent:
                 self.shadow = None
         self.messages.append({"role": "user", "content": text})
         self.save()                       # запрос попадает в журнал сразу, до обращения к модели
+        if getattr(self.backend, "vision", False):
+            for line in images.warnings(text):
+                self.console.line(line)
         try:
             try:
                 self._turn()
