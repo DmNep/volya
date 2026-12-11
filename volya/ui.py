@@ -1,11 +1,120 @@
-"""Вывод в консоль: поток текста, приглушённые размышления, строки."""
+"""Вывод в консоль: поток текста, приглушённые размышления, строки.
+
+Пути Windows в ответе и в выводе команд становятся ссылками терминала (OSC 8).
+Windows Terminal открывает их по Ctrl+щелчку и сам подчёркивает при наведении.
+Обычный щелчок по-прежнему ставит курсор, чтобы текст можно было выделить.
+"""
 from __future__ import annotations
 
 import os
 import sys
+from urllib.parse import quote
 
 DIM = "\033[2m"
 RESET = "\033[0m"
+_STOP = set(" \t\r\n'\"`<>|*?,;:!?()[]{}«»")
+
+
+def _name_char(ch):
+    return ch not in _STOP and ch not in "\\." and ord(ch) >= 32
+
+
+def _path_end(buf, start, final=False):
+    """Индекс конца пути, начавшегося в start. None, если кусок ещё может вырасти."""
+    if start + 3 > len(buf):
+        return None
+    quoted = start > 0 and buf[start - 1] in "'\"`"
+    closer = buf[start - 1] if quoted else ""
+    i, n = start + 3, len(buf)
+    while i < n:
+        ch = buf[i]
+        if ch == "\\":
+            i += 1
+            continue
+        if ch == " " and quoted:
+            i += 1
+            continue
+        if quoted and ch == closer:
+            return i
+        if ch == ".":
+            if i + 1 >= n:
+                return i if final else None
+            if _name_char(buf[i + 1]) or buf[i + 1] in ".\\":
+                i += 1
+                continue
+            return i
+        if _name_char(ch):
+            i += 1
+            continue
+        return i
+    return None
+
+
+def _path_start(buf, i):
+    while True:
+        j = buf.find(":\\", i)
+        if j < 1:
+            return None
+        if buf[j - 1].isascii() and buf[j - 1].isalpha() and (j == 1 or not buf[j - 2].isalnum()):
+            return j - 1
+        i = j + 2
+
+
+def _hold_tail(s):
+    """Сколько последних символов могут оказаться началом `C:\\`."""
+    if not s:
+        return 0
+    if s[-1] in ":\\" and len(s) >= 2 and s[-2].isascii() and s[-2].isalpha() and (len(s) == 2 or not s[-3].isalnum()):
+        return 2
+    if s[-1].isascii() and s[-1].isalpha() and (len(s) == 1 or not s[-2].isalnum()):
+        return 1
+    return 0
+
+
+def _worth(path):
+    return any(ch not in "\\." for ch in path[3:]) and "\x1b" not in path and "\x07" not in path
+
+
+def _osc(path):
+    drive, _, rest = path.replace("/", "\\").partition(":")
+    url = "file:///" + drive + ":" + quote(rest.replace("\\", "/"), safe="/")
+    return f"\x1b]8;;{url}\x07{path}\x1b]8;;\x07"
+
+
+def linkify(text, final=True):
+    """Ссылки вокруг путей. При final=False хвост, который ещё может вырасти, остаётся вторым значением."""
+    out, i = [], 0
+    while True:
+        start = _path_start(text, i)
+        if start is None:
+            if final:
+                return "".join(out) + text[i:], ""
+            hold = _hold_tail(text[i:])
+            cut = len(text) - hold
+            return "".join(out) + text[i:cut], text[cut:]
+        end = _path_end(text, start, final)
+        if end is None and not final:
+            return "".join(out) + text[i:start], text[start:]
+        end = len(text) if end is None else end
+        path = text[start:end]
+        out.append(text[i:start])
+        out.append(_osc(path) if _worth(path) else path)
+        i = end
+
+
+class Linker:
+    """Склеивает путь, разрезанный потоком ответа, и только потом печатает ссылку."""
+
+    def __init__(self):
+        self.buf = ""
+
+    def feed(self, s):
+        done, self.buf = linkify(self.buf + s, final=False)
+        return done
+
+    def flush(self):
+        done, self.buf = linkify(self.buf, final=True)
+        return done
 
 
 def get_title():
@@ -35,6 +144,7 @@ class Console:
         self.color = bool(getattr(self.out, "isatty", lambda: False)())
         self._thinking = False
         self._open = False      # в потоке есть незавершённая строка
+        self._links = Linker()
 
     def write(self, s):
         self.out.write(s)
@@ -53,10 +163,14 @@ class Console:
             self._thinking = False
             self.write((RESET if self.color else "") + "\n")
         self._open = True
-        self.write(s)
+        self.write(self._links.feed(s) if self.color else s)
 
     def end(self):
         """Закрыть поток ответа модели (перевод строки, сброс цвета)."""
+        if self.color:
+            tail = self._links.flush()
+            if tail:
+                self.write(tail)
         if self._thinking and self.color:
             self.write(RESET)
         if self._open:
@@ -64,4 +178,9 @@ class Console:
         self._thinking = self._open = False
 
     def line(self, s=""):
+        if self.color:
+            tail = self._links.flush()
+            if tail:
+                self.write(tail)
+            s = linkify(s)[0]
         self.write(s + "\n")

@@ -1,0 +1,74 @@
+"""Пути в ответе становятся ссылками терминала, видимый текст не меняется."""
+import io
+import re
+import unittest
+
+from volya.ui import Console, Linker, linkify
+
+_OSC = re.compile(r"\x1b]8;;.*?\x07")
+
+
+def visible(s):
+    return _OSC.sub("", s)
+
+
+class Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class LinkTests(unittest.TestCase):
+    def test_quoted_path_from_the_answer(self):
+        src = "Открой 'C:\\Users\\term-17\\preview_rdp_v1.png' — и скажи"
+        out, rest = linkify(src)
+        self.assertEqual(rest, "")
+        self.assertEqual(visible(out), src)
+        self.assertIn("\x1b]8;;file:///C:/Users/term-17/preview_rdp_v1.png\x07", out)
+        self.assertIn("preview_rdp_v1.png\x1b]8;;\x07'", out)
+
+    def test_sentence_dot_stays_outside(self):
+        src = "смотри C:\\a\\b.png."
+        out, _ = linkify(src)
+        self.assertEqual(visible(out), src)
+        self.assertTrue(out.endswith("\x07."))
+        self.assertNotIn("b.png.\x1b]8;;", out)
+
+    def test_quoted_path_with_spaces(self):
+        src = '"C:\\Program Files\\a.png"'
+        out, _ = linkify(src)
+        self.assertEqual(visible(out), src)
+        self.assertIn("file:///C:/Program%20Files/a.png", out)
+
+    def test_parent_directory_and_second_path(self):
+        src = "C:\\foo\\..\\bar.txt и D:\\other.doc"
+        out, _ = linkify(src)
+        self.assertEqual(visible(out), src)
+        self.assertIn("file:///C:/foo/../bar.txt", out)
+        self.assertIn("file:///D:/other.doc", out)
+
+    def test_bare_drive_is_not_a_link(self):
+        src = "диск C:\\ тут"
+        out, _ = linkify(src)
+        self.assertEqual(out, src)
+
+    def test_stream_joins_a_path_cut_in_half(self):
+        linker = Linker()
+        head = linker.feed("Открой 'C:\\Us")
+        tail = linker.feed("ers\\a.png' дальше")
+        done = linker.flush()
+        whole = head + tail + done
+        self.assertEqual(visible(whole), "Открой 'C:\\Users\\a.png' дальше")
+        self.assertIn("file:///C:/Users/a.png", whole)
+        self.assertNotIn("file:///", head)
+
+    def test_tty_links_and_pipe_does_not(self):
+        src = "C:\\Users\\term-17\\preview_rdp_v1.png"
+        tty, pipe = Tty(), io.StringIO()
+        for out, expect in ((tty, True), (pipe, False)):
+            console = Console(out)
+            console.text("смотри ")
+            console.text(src)
+            console.end()
+            text = out.getvalue()
+            self.assertEqual(visible(text), "смотри " + src + "\n")
+            self.assertEqual("file:///" in text, expect)
