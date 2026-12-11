@@ -13,7 +13,7 @@ The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short p
 - **A counter in every result.** `[context N tok | total in/out | $ | Ns]` shows the model its context size, tokens, cost and time.
 - **Streaming** (SSE) for both backends; thinking of local models is dimmed. Temporary network and server failures are retried, a cut-off reply never enters the history.
 - **Two kinds of backends:** the Anthropic API and any OpenAI-compatible server (Strata, llama.cpp, LM Studio, Ollama and so on).
-- **Editor-like input:** Shift+Enter for a new line, Enter to send, pasted multiline text stays in one message, arrow-key history, Tab completes commands, `"""` opens and closes a block.
+- **Editor-like input:** Shift+Enter for a new line, Enter to send, pasted multiline text stays in one message, arrow-key history, Tab completes commands, `"""` opens and closes a block. Dropping files from Explorer onto the window inserts their full paths, in quotes, into that line. Enter sends the paths to the model together with the rest of the text.
 - **Slash commands** are handled by Volya itself, the model never sees them.
 
 ## Install and run
