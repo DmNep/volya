@@ -12,6 +12,13 @@ from .base import (BackendError, Reply, ThinkSplitter, _noop, open_stream, parse
                    truncated)
 
 
+def _speed(value):
+    """Положительная скорость в ток/с. Ноль и мусор — сервер скорость не назвал."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return float(value)
+
+
 def to_openai(system, messages, vision=False):
     """История в формате Anthropic -> сообщения chat/completions."""
     out = [{"role": "system", "content": system}]
@@ -104,6 +111,7 @@ class OpenAIBackend:
         text, calls = "", {}
         splitter = ThinkSplitter(on_text, on_thinking) if self.think_tags else None
         tokens_in = tokens_out = 0
+        prompt_tps = decode_tps = None
         stop, done = "", False
         with open_stream(self.base_url + "/chat/completions", self._headers(), body, self.timeout) as resp:
             for ev in sse_events(resp):
@@ -113,6 +121,10 @@ class OpenAIBackend:
                 u = ev.get("usage")
                 if u:
                     tokens_in, tokens_out = u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
+                timings = ev.get("timings")
+                if isinstance(timings, dict):
+                    prompt_tps = _speed(timings.get("prompt_per_second")) or prompt_tps
+                    decode_tps = _speed(timings.get("predicted_per_second")) or decode_tps
                 for ch in ev.get("choices", []):
                     d = ch.get("delta") or {}
                     think = d.get("reasoning_content") or d.get("reasoning")
@@ -145,4 +157,4 @@ class OpenAIBackend:
             c = calls[i]
             blocks.append({"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"],
                            "input": parse_args(c["args"])})
-        return Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated)
+        return Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated, prompt_tps, decode_tps)

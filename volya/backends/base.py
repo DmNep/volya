@@ -35,6 +35,8 @@ class Reply:
     stop_reason: str = ""
     latency_s: float = 0.0
     estimated: bool = False          # токены оценены, сервер usage не прислал
+    prompt_tps: float | None = None  # скорость чтения промпта, ток/с; нет, если сервер не прислал
+    decode_tps: float | None = None  # скорость генерации, ток/с; нет, если сервер не прислал
 
 
 def truncated():

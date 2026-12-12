@@ -143,6 +143,8 @@ Volya нужна модель. Выберите любой путь и запу�
     "help.keys": ('  Shift+Enter - new line, Enter - send, """ - text block, Tab - complete a command',
                   '  Shift+Enter - новая строка, Enter - отправить, """ - блок текста, Tab - дополнить команду'),
     "meter.speed": (" | last reply {tps:.1f} tok/s", " | последний ответ {tps:.1f} ток/с"),
+    "meter.read": ("read {tps:.0f}", "read {tps:.0f}"),
+    "meter.gen": ("gen {tps:.0f} tok/s", "gen {tps:.0f} tok/s"),
     "meter.history": ("[messages in history: {n} | session: {session}{speed}]",
                       "[сообщений в истории: {n} | сессия: {session}{speed}]"),
     "clear.done": ("[history cleared]", "[история очищена]"),

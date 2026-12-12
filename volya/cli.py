@@ -209,6 +209,7 @@ def run(cfg, args, console, kept):
             return 1
         kept["agent"] = agent
         agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
+        agent.show_speed = cfg.speed
         if args.undo or cfg.undo:
             reason = Shadow.unsuitable(os.getcwd())
             if reason:

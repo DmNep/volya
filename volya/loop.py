@@ -37,6 +37,7 @@ class Agent:
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.last_reply = None
+        self.show_speed = False           # speed = true: в счётчике скорость чтения и генерации
 
     # --- состояние -------------------------------------------------------
     def meter(self):
@@ -46,8 +47,21 @@ class Agent:
         mx = self.context_max
         ctx = f"{u['ctx']}/{mx} tok {u['ctx'] * 100 // mx}%" if mx else f"{u['ctx']} tok"
         spent = time.time() - self.reply_at if self.reply_at is not None else self.reply_s
+        rates = self.rates() if self.show_speed else ""
         return (f"\n[context {ctx} | total in {u['in']} out {u['out']}"
-                f"{money} | {int(spent)}s]")
+                f"{money}{rates} | {int(spent)}s]")
+
+    def rates(self):
+        """Скорости последнего ответа. Пусто, если сервер их не прислал."""
+        reply = self.last_reply
+        if reply is None:
+            return ""
+        parts = []
+        if reply.prompt_tps:
+            parts.append(t("meter.read", tps=reply.prompt_tps))
+        if reply.decode_tps:
+            parts.append(t("meter.gen", tps=reply.decode_tps))
+        return (" | " + " ".join(parts)) if parts else ""
 
     @property
     def context_max(self):

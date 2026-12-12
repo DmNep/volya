@@ -22,6 +22,18 @@ class MeterWindowTests(Base):
         self.assertIn("context 250 tok", a.meter())
         self.assertNotIn("%", a.meter())
 
+    def test_speed_flag_adds_read_and_generation(self):
+        from volya.backends import Reply
+        a = self.openai_agent()
+        a.last_reply = Reply(prompt_tps=1500, decode_tps=42)
+        self.assertNotIn("read ", a.meter())
+        a.show_speed = True
+        text = a.meter()
+        self.assertIn("read 1500 gen 42 tok/s", text)
+        a.last_reply = Reply(decode_tps=42)
+        self.assertIn("gen 42 tok/s", a.meter())
+        self.assertNotIn("read ", a.meter())
+
 
 class WindowDiscoveryTests(Base):
     def be(self, model=""):
@@ -66,6 +78,9 @@ class WindowDiscoveryTests(Base):
             encoding="utf-8")
         c = config.load()
         self.assertEqual((c.undo, c.autocompact, c.backends["s"].context), (True, 0.75, 32768))
+        self.assertFalse(c.speed)
+        Path(self.tmp.name, "config.toml").write_text("speed = true\n", encoding="utf-8")
+        self.assertTrue(config.load().speed)
 
     def test_config_rejects_bad_autocompact(self):
         Path(self.tmp.name, "config.toml").write_text("autocompact = 1.5\n", encoding="utf-8")

@@ -35,14 +35,17 @@ def anthropic_tool(name, args_json, tid="toolu_1", text="", tin=10, tout=5):
     return ev
 
 
-def openai_text(text, reasoning="", usage=(10, 5)):
+def openai_text(text, reasoning="", usage=(10, 5), timings=None):
     ev = []
     if reasoning:
         ev.append({"choices": [{"delta": {"reasoning_content": reasoning}}]})
     ev.append({"choices": [{"delta": {"content": text}}]})
     ev.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
     if usage:
-        ev.append({"choices": [], "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1]}})
+        chunk = {"choices": [], "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1]}}
+        if timings:
+            chunk["timings"] = timings
+        ev.append(chunk)
     return ev
 
 

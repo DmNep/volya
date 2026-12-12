@@ -42,6 +42,7 @@ class Config:
     warnings: list = field(default_factory=list)
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
     autocompact: float | None = None   # доля окна для просьбы сделать reset (None - авто, 0 - выключено)
+    speed: bool = False            # в счётчике скорость чтения промпта и генерации
     profiles: dict = field(default_factory=dict)    # [profile."маска"]
 
 
@@ -111,6 +112,7 @@ def load(path: Path | None = None) -> Config:
             cfg.warnings.append(t("config.profile", mask=mask, names=', '.join(unknown)))
         cfg.profiles[mask] = {k: v for k, v in values.items() if k not in unknown}
     cfg.undo = bool(data.get("undo", False))
+    cfg.speed = bool(data.get("speed", False))
     if "autocompact" in data:
         try:
             cfg.autocompact = float(data["autocompact"] or 0)

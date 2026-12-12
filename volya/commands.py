@@ -176,7 +176,8 @@ def _effort(app, args):
 def _meter(app, args):
     a = app.agent
     r = a.last_reply
-    speed = t("meter.speed", tps=r.tokens_out / r.latency_s) if r and r.latency_s else ""
+    speed = "" if a.show_speed and a.rates() else (
+        t("meter.speed", tps=r.tokens_out / r.latency_s) if r and r.latency_s else "")
     app.console.line(a.meter().strip() + "\n" + t("meter.history", n=len(a.messages), session=a.session.name, speed=speed))
 
 

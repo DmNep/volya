@@ -79,10 +79,18 @@ class OpenAITests(Base):
                              on_thinking=think.append)
         self.assertEqual((think, text), (["думаю"], ["Готово"]))
         self.assertEqual((r.tokens_in, r.tokens_out, r.stop_reason), (30, 4, "stop"))
+        self.assertEqual((r.prompt_tps, r.decode_tps), (None, None))
         path, body, _ = self.srv.requests[0]
         self.assertEqual(path, "/v1/chat/completions")
         self.assertEqual(body["messages"][0], {"role": "system", "content": "sys"})
         self.assertEqual(body["tools"][0]["function"]["name"], "powershell")
+
+    def test_timings_are_read_and_generation_speed(self):
+        self.srv.replies.append(fs.openai_text(
+            "ок", usage=(100, 20),
+            timings={"prompt_per_second": 1500.4, "predicted_per_second": 42.2, "prompt_n": 80}))
+        r = self.be().stream("s", [], TOOLS)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (1500.4, 42.2))
 
     def test_tool_call_arguments_in_chunks(self):
         self.srv.replies.append(fs.openai_tool("powershell", json.dumps({"command": "Get-Date"})))
