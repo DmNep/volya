@@ -67,6 +67,14 @@ class DispatchTests(Base):
         self.assertIn("неизвестная", self.out.getvalue())
         self.assertEqual(self.srv.requests, [])
 
+    def test_version_prints_this_process(self):
+        from volya import __version__
+        app = self.make_app()
+        commands.dispatch(app, "/version")
+        commands.dispatch(app, "/v")
+        self.assertEqual(self.out.getvalue().count(f"volya {__version__}"), 2)
+        self.assertEqual(self.srv.requests, [])
+
     def test_help_lists_commands_and_aliases(self):
         app = self.make_app('[alias]\nsk = "help"\n')
         commands.dispatch(app, "/help")

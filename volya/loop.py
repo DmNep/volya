@@ -328,7 +328,7 @@ class Agent:
                 return "[error: reset needs a non-empty string argument `summary`]", None
             if b["name"] == "powershell":
                 if isinstance(args.get("command"), str):
-                    c.line("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
+                    c.work("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
                 started = time.time()
                 out = tools.run_command(args)
                 code = re.search(r"\[exit (-?\d+)\]\s*$", out)

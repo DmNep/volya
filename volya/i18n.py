@@ -116,6 +116,7 @@ Volya нужна модель. Выберите любой путь и запу�
     "cmd.unknown": ("unknown command /{word} (list: /help)", "неизвестная команда /{word} (список: /help)"),
     "cmd.quit": ("exit (the session is already saved)", "выйти (сессия уже сохранена)"),
     "cmd.help": ("list of commands", "список команд"),
+    "cmd.version": ("version of this running Volya", "версия этой запущенной Воли"),
     "cmd.effort": ("show or set thinking level: /effort [level | default]",
                    "показать или задать уровень размышления: /effort [уровень | default]"),
     "cmd.model": ("show or change model/backend: /model [backend | model id]",

@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from . import config, skills
+from . import __version__, config, skills
 from .i18n import t
 
 REGISTRY = {}       # имя -> (функция, краткое описание)
@@ -141,6 +141,11 @@ def _help(app, args):
         for key in sorted(own):
             c.line(f"  /{own[key].name:<8} {own[key].description[:70]}")
     c.line(t("help.keys"))
+
+
+@command("version")
+def _version(app, args):
+    app.console.line(f"volya {__version__}")
 
 
 @command("model")

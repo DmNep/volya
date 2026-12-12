@@ -61,6 +61,19 @@ class LinkTests(unittest.TestCase):
         self.assertIn("file:///C:/Users/a.png", whole)
         self.assertNotIn("file:///", head)
 
+    def test_work_is_gray_and_thinking_stays_dim(self):
+        out = Tty()
+        console = Console(out)
+        console.thinking("думаю")
+        console.end()
+        console.work("$ Get-ChildItem")
+        console.line("файл")
+        text = out.getvalue()
+        self.assertIn("\033[2mдумаю\033[0m", text)
+        self.assertIn("\033[90m$ Get-ChildItem\033[0m", text)
+        self.assertNotIn("\033[90mфайл", text)
+        self.assertNotIn("\033[2m$ ", text)
+
     def test_tty_links_and_pipe_does_not(self):
         src = "C:\\Users\\term-17\\preview_rdp_v1.png"
         tty, pipe = Tty(), io.StringIO()
