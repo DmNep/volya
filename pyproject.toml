@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "volya"
-version = "0.7.10"
+version = "0.7.11"
 description = "Minimal Windows agent harness: native PowerShell, two tools, no scaffolding, Python stdlib only."
 readme = "README.md"
 license = "MIT"
