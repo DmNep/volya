@@ -2,9 +2,9 @@
 
 [Русская версия](https://github.com/DmNep/volya/blob/master/README.ru.md)
 
-*Volya* (Russian *воля*, "free will") is a minimal agent harness for code on Windows. Native PowerShell, not WSL. Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies.
+*Volya* (Russian *воля*, "free will") is a minimal agent harness for code. On Windows it uses native PowerShell; on Linux and macOS, bash. No WSL needed anywhere. Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies.
 
-The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context. Freehand's working tool is bash. Volya's is PowerShell.
+The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context. Freehand's working tool is bash. Volya's is `powershell` on Windows and `bash` on Linux and macOS.
 
 ## What the harness costs
 
@@ -27,22 +27,21 @@ Write-up, in Russian: [Volya on Habr](https://habr.com/ru/articles/1119372/).
 
 ## How it works
 
-- **One tool: `powershell`.** The command runs in the current folder. On timeout or Ctrl+C the whole process tree is killed (Job Object). Output longer than 20,000 characters is truncated and the full text is saved to `~/.volya/out/`. Servers and long processes use `background=true`: a separate process with its log in `~/.volya/jobs/`.
+- **One tool: `powershell` / `bash`.** The command runs in the current folder. On timeout or Ctrl+C the whole process tree is killed (Job Object on Windows, process group on Linux and macOS). Output longer than 20,000 characters is truncated and the full text is saved to `~/.volya/out/`. Servers and long processes use `background=true`: a separate process with its log in `~/.volya/jobs/`.
 - **`reset(summary)`.** The model replaces the whole history with its own summary when the context has grown or the task has changed.
 - **A counter in every result.** `[context N tok | total in/out | $ | Ns]` shows the model its context size, tokens, cost and time.
 - **Streaming** (SSE) for both backends; thinking of local models is dimmed. Temporary network and server failures are retried, a cut-off reply never enters the history.
 - **Two kinds of backends:** the Anthropic API and any OpenAI-compatible server (Strata, llama.cpp, LM Studio, Ollama and so on).
 - **Editor-like input:** Shift+Enter for a new line, Enter to send, pasted multiline text stays in one message, arrow-key history, Tab completes commands, `"""` opens and closes a block. Dropping files from Explorer onto the window inserts their full paths into that line. Enter sends the paths to the model together with the rest of the text.
-- **Pictures.** With `vision = true` in that model's profile, a dropped image (png, jpg, gif, bmp, webp) of at most 1.5 MB is sent as the picture itself; the path stays in the text. A larger image, and Word or Excel files, stay paths: the model reads those through PowerShell. Vision is off until the profile turns it on, so a chat with no picture costs nothing extra. Volya does not encode the image; the server does.
+- **Pictures.** With `vision = true` in that model's profile, a dropped image (png, jpg, gif, bmp, webp) of at most 1.5 MB is sent as the picture itself; the path stays in the text. A larger image, and Word or Excel files, stay paths: the model reads those through its shell tool. Vision is off until the profile turns it on, so a chat with no picture costs nothing extra. Volya does not encode the image; the server does.
 - **Slash commands** are handled by Volya itself, the model never sees them.
 
 ## Install and run
 
-Needs Python 3.11+ and Windows PowerShell.
+Needs Python 3.11+. On Windows, PowerShell; on Linux and macOS, bash ($SHELL -lc).
 
-```powershell
+```sh
 pipx install volya                    # or: pip install volya
-$env:ANTHROPIC_API_KEY = "sk-ant-..."
 volya                                # interactive
 volya -p "fix the failing test"      # one task
 volya -c                             # continue the last session
@@ -50,14 +49,18 @@ volya -b strata                      # a backend from config.toml
 volya -b strata --probe              # is this server and model good enough
 ```
 
-From a clone, without installing: `$env:PYTHONPATH = "."; python -m volya`.
+The API key is a plain environment variable: `setx ANTHROPIC_API_KEY "sk-ant-..."` in PowerShell, `export ANTHROPIC_API_KEY="sk-ant-..."` in bash.
+
+From a clone, without installing: `$env:PYTHONPATH = "."; python -m volya` in PowerShell, `PYTHONPATH=. python -m volya` in bash.
 
 ### Local model
 
-```powershell
-$env:VOLYA_BASE_URL = "http://127.0.0.1:8094/v1"   # any OpenAI-compatible server, no key needed
+```sh
+export VOLYA_BASE_URL="http://127.0.0.1:8094/v1"   # any OpenAI-compatible server, no key needed
 volya
 ```
+
+(In PowerShell: `$env:VOLYA_BASE_URL = "http://127.0.0.1:8094/v1"`.)
 
 `run-qwen4.ps1` starts Volya against a local Strata server with Qwen4 on port 8094.
 
@@ -90,7 +93,7 @@ A command can be shortened to an unambiguous prefix (`/mod`) or aliased in `conf
 
 ## Subagents and multi-agent work
 
-There is no special mechanism: the model has PowerShell, so it can start another Volya. Just say so:
+There is no special mechanism: the model has its shell tool, so it can start another Volya. Just say so:
 
 > Split the work from the SDD and give it to subagents, two at most. Start them with volya -q -p, timeout 3600.
 
@@ -207,7 +210,7 @@ base_url = "http://127.0.0.1:8094/v1"
 | `VOLYA_LANG` | language of messages: `en` or `ru` |
 | `VOLYA_HOME` | state folder instead of `~/.volya` |
 
-Messages are in Russian when the Windows interface language is Russian, otherwise in English.
+Messages are in Russian when the Windows interface language is Russian, otherwise in English. (`lang = "ru"` in config.toml forces Russian.)
 
 More detail (in Russian): [configuration](https://github.com/DmNep/volya/blob/master/docs/config.md), [profiles](https://github.com/DmNep/volya/blob/master/docs/profiles.md), [sessions and undo](https://github.com/DmNep/volya/blob/master/docs/sessions.md), [evals](https://github.com/DmNep/volya/blob/master/docs/evals.md).
 
