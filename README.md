@@ -2,9 +2,28 @@
 
 [Русская версия](https://github.com/DmNep/volya/blob/master/README.ru.md)
 
-*Volya* (Russian *воля*, "free will") Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies, no WSL.
+*Volya* (Russian *воля*, "free will") is a minimal agent harness for code on Windows. Native PowerShell, not WSL. Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies.
 
-The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context.
+The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context. Freehand's working tool is bash. Volya's is PowerShell.
+
+## What the harness costs
+
+Four harnesses, one model (Qwen4 35B-A3B through a local Strata server), seven small tasks, three runs each. A proxy in front of the server counted tokens the same way for every harness, and the run order rotated.
+
+| Harness | Tools | First request, tokens | Input tokens, 21 runs | Time, s | Solved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Volya** | 2 | **438** | **67,645** | **324** | **21 of 21** |
+| Cline | 4 | 3,135 | 418,647 | 712 | 21 of 21 |
+| OpenCode | 10 | 7,379 | 771,266 | 799 | 21 of 21 |
+| Qwen Code | 27 | 23,460 | 1,753,647 | 1,300 | 20 of 21 |
+
+Volya's first request is 53 times lighter than Qwen Code's. Over a run it reads 6 times fewer input tokens than Cline, 11 times fewer than OpenCode, and 26 times fewer than Qwen Code. Wall-clock time is 2 to 4 times lower, because Strata caches the repeated prefix of the prompt.
+
+Priced as Claude Sonnet 5.5 in December 2026 ($2 / $10 / $0.10 per million input, output, and cache reads), those 21 tasks cost $0.14 for Volya with the cache share Strata measured, and $0.37 to $0.92 for the others. On Opus 5.5 every amount doubles. A thousand tasks of this size, with cache, is about $7.
+
+The tasks are small. On a large codebase, a dedicated search or edit tool can earn its tokens back. One model. This compares the price of the scaffolding, not how smart the agents are. Cache eats most of the gap, and a cache entry lives five minutes.
+
+Write-up, in Russian: [Volya on Habr](https://habr.com/ru/articles/1119372/).
 
 ## How it works
 

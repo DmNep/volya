@@ -4,19 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "volya"
-version = "0.7.5"
-description = "Volya: a minimal, unrestricted coding agent for Windows. One PowerShell tool, no guardrails, stdlib only."
+version = "0.7.6"
+description = "Minimal Windows agent harness: native PowerShell, two tools, no scaffolding, Python stdlib only."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "DmNep" }]
-keywords = ["agent", "llm", "coding-agent", "powershell", "windows", "local-llm"]
+keywords = ["agent", "agent-harness", "harness", "llm", "coding-agent", "powershell", "windows", "local-llm", "cli"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
+  "Intended Audience :: Developers",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
