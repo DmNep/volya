@@ -5,6 +5,7 @@ import argparse
 import io
 import os
 import sys
+import time
 
 from . import __version__, commands, config, probe, profiles
 from .backends import BackendError, make
@@ -14,7 +15,7 @@ from .lineedit import Reader, offer, read_message, reply_text
 from .loop import Agent
 from .session import Session
 from .shadow import Shadow
-from .ui import Console, get_title, set_title, window_title
+from .ui import Console, get_title, mark_done, set_title, unmark_done, window_focused, window_title
 
 
 def report_backend_error(console, spec, error, chosen=None):
@@ -247,6 +248,8 @@ def run(cfg, args, console, kept):
             if app.sound:
                 from . import _sound
                 _sound.play() if ok else _sound.error()
+            mark_done(window_title(os.getcwd()))     # разовый запуск: квадратик до активации окна
+            await_focus()
             return 0 if ok else 1
 
         old_title = get_title()
@@ -256,6 +259,32 @@ def run(cfg, args, console, kept):
             set_title(old_title)
     finally:
         (agent.session if agent is not None else session).release()
+
+
+_focus_watcher = None
+
+
+def await_focus():
+    """Фоновый поток: ждём клика по окну Воли и снимаем квадратик готовности.
+    Поток daemon: ввод в интерактиве не блокируется, при выходе процесс не держим."""
+    global _focus_watcher
+    if os.name != "nt":
+        return
+    import threading
+
+    if _focus_watcher and _focus_watcher.is_alive():
+        return                                # маркер уже висит, ждём один раз
+
+    def watch():
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            time.sleep(0.25)
+            if window_focused():
+                unmark_done(get_title())
+                return
+
+    _focus_watcher = threading.Thread(target=watch, daemon=True)
+    _focus_watcher.start()
 
 
 def interact(app):
@@ -293,6 +322,8 @@ def interact(app):
         if app.sound:
             from . import _sound
             _sound.play()
+        mark_done(window_title(os.getcwd()))     # сигнал "готово": пи-лик + квадратик в шапке
+        await_focus()
 
 
 if __name__ == "__main__":

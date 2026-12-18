@@ -118,6 +118,80 @@ class Linker:
         return done
 
 
+_DONE_MARK = "\u28ff"            # все точки Брайля: заметный квадратик в конце заголовка
+
+
+def _console_window():
+    """Окно консоли этого процесса или None. Подключается к консоли, если она не наша."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.windll.kernel32
+    user32 = ctypes.windll.user32
+    k32.FreeConsole.restype = wintypes.BOOL
+    k32.AttachConsole.restype = wintypes.BOOL
+    k32.GetConsoleWindow.restype = wintypes.HWND
+    hwnd = k32.GetConsoleWindow()
+    if hwnd:
+        return hwnd
+    if k32.AttachConsole(0xFFFFFFFF):               # ATTACH_PARENT_PROCESS: окно, запустившее нас
+        hwnd = k32.GetConsoleWindow()
+        if hwnd:
+            k32.FreeConsole()
+        return hwnd
+    return None
+
+
+def _flash(hwnd, stop=False):
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+
+    class FLASHWINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.UINT),
+                    ("uCount", wintypes.UINT), ("dwTimeout", wintypes.UINT)]
+
+    fi = FLASHWINFO()
+    fi.cbSize = ctypes.sizeof(FLASHWINFO)
+    fi.hwnd = hwnd
+    fi.dwFlags = 0 if stop else 3                   # FLASHW_STOP | FLASHW_ALL|FLASHW_TIMERNOFG
+    user32.FlashWindowEx(ctypes.byref(fi))
+
+
+def mark_done(title):
+    """Готово: пи-лик уже прозвучал, теперь квадратик Брайля в шапке + мигание окна."""
+    if title:
+        set_title(title + _DONE_MARK)
+    if os.name == "nt":
+        try:
+            _flash(_console_window())
+        except Exception:
+            pass
+
+
+def unmark_done(title):
+    """Убрать квадратик: окно посмотрели."""
+    base = title[:-1] if title.endswith(_DONE_MARK) else title
+    set_title(base)
+    if os.name == "nt":
+        try:
+            _flash(_console_window(), stop=True)
+        except Exception:
+            pass
+
+
+def window_focused():
+    """Активно ли окно консоли Воли (курсор/ввод внутри неё)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    user32.GetFocus.restype = wintypes.HWND
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    hwnd = _console_window()
+    if not hwnd:
+        return False
+    return user32.GetFocus() == hwnd or user32.GetForegroundWindow() == hwnd
+
+
 def get_title():
     """Заголовок окна консоли; на POSIX заголовок не читается -> ""."""
     if os.name != "nt":
