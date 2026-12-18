@@ -113,7 +113,7 @@ def _run_custom(app, path, args):
     try:
         text = expand(path, args)
     except OSError as e:
-        app.console.line(t("error", error=e))
+        app.console.error(t("error", error=e))
         return
     if text:
         app.agent.ask(text)
@@ -193,7 +193,7 @@ def _cwd(app, args):
         try:
             os.chdir(os.path.expanduser(args.strip('"')))
         except OSError as e:
-            app.console.line(t("error", error=e))
+            app.console.error(t("error", error=e))
             return
     app.console.line(os.getcwd())
     if args:
@@ -271,7 +271,7 @@ def _new(app, args):
     try:
         app.agent.new_session(args or None)
     except FileExistsError as e:
-        app.console.line(t("error", error=e))
+        app.console.error(t("error", error=e))
         return
     app.console.line(t("session.new", name=app.agent.session.name))
 
@@ -285,7 +285,7 @@ def _rename(app, args):
     try:
         old, new = app.agent.rename_session(args.strip())
     except (FileExistsError, OSError, ValueError, ShadowError) as e:
-        app.console.line(t("error", error=e))
+        app.console.error(t("error", error=e))
         return
     if old == new:
         app.console.line(t("session.current", name=new))
@@ -299,7 +299,7 @@ def _fork(app, args):
     try:
         child = app.agent.fork_session(args or None)
     except FileExistsError as e:
-        app.console.line(t("error", error=e))
+        app.console.error(t("error", error=e))
         return
     app.console.line(t("session.forked", name=child.name, n=len(app.agent.messages)))
 
@@ -310,7 +310,7 @@ def _undo(app, args):
     try:
         text, created, changed = app.agent.undo_turn()
     except ShadowError as e:
-        app.console.line(t("error", error=e))
+        app.console.error(t("error", error=e))
         return
     app.console.line(t("undo.done", created=created, changed=changed))
     if text:

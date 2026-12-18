@@ -246,7 +246,7 @@ class Agent:
                 self.console.line(t("turn.overflow", error=e))
             except BackendError as e:
                 self.console.end()
-                self.console.line(t("error", error=e))
+                self.console.error(t("error", error=e))
             self.repair()
             self.save()
             return False

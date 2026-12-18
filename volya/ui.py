@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 DIM = "\033[2m"     # размышления: тот же цвет, только тише
 GRAY = "\033[90m"    # запуск команды: серый, как подсказка в пустой строке
+RED = "\033[31m"     # ошибки: тусклый красный
 RESET = "\033[0m"
 _STOP = set(" \t\r\n'\"`<>|*?,;:!?()[]{}«»")
 
@@ -274,6 +275,16 @@ class Console:
                 self.write(tail)
             s = linkify(s)[0]
         self.write(s + "\n")
+
+    def error(self, s=""):
+        """Строка ошибки. Тусклый красным, чтобы сбой находился глазом в прокрутке."""
+        if not self.color:
+            self.line(s)
+            return
+        tail = self._links.flush()
+        if tail:
+            self.write(tail)
+        self.write(RED + linkify(s)[0] + RESET + "\n")
 
     def work(self, s):
         """Строка запуска. Серая, чтобы не совпадать с приглушёнными размышлениями."""

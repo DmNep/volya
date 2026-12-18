@@ -29,7 +29,7 @@ def report_backend_error(console, spec, error, chosen=None):
     no_key = spec.kind == "anthropic" and not key
     path = config.home() / "config.toml"
     if not no_key or chosen or path.exists():
-        console.line(t("error", error=error))
+        console.error(t("error", error=error))
     if no_key:
         console.line(t("hint", path=path).strip())
 
@@ -70,7 +70,7 @@ class App:
                 backend = make(spec)
                 backend.prepare()
             except BackendError as e:
-                c.line(t("error", error=e))
+                c.error(t("error", error=e))
                 return
             _, price = profiles.apply(backend, spec, self.cfg)
             a.set_backend(backend, arg, price)
@@ -83,7 +83,7 @@ class App:
                 try:
                     a.backend.prepare()
                 except BackendError as e:
-                    c.line(t("error", error=e))
+                    c.error(t("error", error=e))
                 _, a.price = profiles.apply(a.backend, spec, self.cfg)
             c.line(t("model.set", model=arg))
 
@@ -108,7 +108,7 @@ def pick_session(args, console):
         try:
             return src.fork(args.fork[1] if len(args.fork) > 1 else None), None
         except FileExistsError as e:
-            console.line(t("error", error=e))
+            console.error(t("error", error=e))
             return None, 2
     if args.session:
         return Session.named(args.session), None
@@ -190,13 +190,13 @@ def read_tasks(path, console):
         try:
             text = Path(src).read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
-            console.line(t("queue.no_file", path=src))
+            console.error(t("queue.no_file", path=src))
             return None
         return [text] if text else []
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        console.line(t("queue.no_file", path=path))
+        console.error(t("queue.no_file", path=path))
         return None
     return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
 
@@ -232,7 +232,7 @@ def run_queue(cfg, args, console, kept):
 def run_single(cfg, args, console, kept):
     name = args.backend or cfg.default
     if name not in cfg.backends:
-        console.line(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
+        console.error(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
         return 2
     try:
         Session.migrate_legacy()
