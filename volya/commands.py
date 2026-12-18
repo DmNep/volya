@@ -317,6 +317,24 @@ def _undo(app, args):
         app.console.line(t("undo.request", text=" ".join(text.split())[:200]))
 
 
+@command("sound")
+def _sound_cmd(app, args):
+    arg = args.strip().lower()
+    if arg in ("on", "1", "включить"):
+        app.sound = True
+        msg = t("sound.on")
+    elif arg in ("off", "0", "выключить"):
+        app.sound = False
+        msg = t("sound.off")
+    else:
+        app.sound = not app.sound
+        msg = t("sound.on") if app.sound else t("sound.off")
+    app.console.line(msg)
+    if app.sound:
+        from . import _sound
+        _sound.play()
+
+
 @command("compact")
 def _compact(app, args):
     from .loop import COMPACT_PROMPT

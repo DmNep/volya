@@ -144,6 +144,7 @@ def parse(argv):
     p.add_argument("--autocompact", type=float, metavar=t("cli.share"),
                    help=t("cli.autocompact"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
+    p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
     p.add_argument("-m", "--model", help=t("cli.model"))
     p.add_argument("-v", "--version", action="version", version=f"volya {__version__}")
@@ -230,6 +231,7 @@ def run(cfg, args, console, kept):
             elif _cwd:
                 commands.warn_other_folder(console, meta)
         app = App(cfg, agent, console)
+        app.sound = cfg.sound or args.sound
         app.banner()
 
         if args.prompt:
@@ -239,6 +241,9 @@ def run(cfg, args, console, kept):
                 return 2
             ok = agent.ask(task)
             console.line(agent.meter())
+            if app.sound:
+                from . import _sound
+                _sound.play()
             return 0 if ok else 1
 
         old_title = get_title()
@@ -282,6 +287,9 @@ def interact(app):
             continue
         agent.ask(text)
         console.line(agent.meter())
+        if app.sound:
+            from . import _sound
+            _sound.play()
 
 
 if __name__ == "__main__":
