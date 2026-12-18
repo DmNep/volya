@@ -87,12 +87,15 @@ def run_powershell(command, timeout=120, cwd=None, exe="powershell"):
         except subprocess.TimeoutExpired:
             kill_tree(p, job)
             data, _ = p.communicate()
-            return (data.decode("utf-8", "replace") + f"\n[timeout after {timeout}s, command and its child processes killed]")
+            data = data.decode("utf-8", "replace").rstrip("\r\n")
+            msg = f"[timeout after {timeout}s, command and its child processes killed]"
+            return data + "\n" + msg if data else msg
         except BaseException:           # Ctrl+C и прочее: не оставляем процессы-сироты
             kill_tree(p, job)
             p.communicate()
             raise
-        return data.decode("utf-8", "replace") + f"\n[exit {p.returncode}]"
+        out = data.decode("utf-8", "replace").rstrip("\r\n")
+        return (out + f"\n[exit {p.returncode}]") if out else f"[exit {p.returncode}]"
     finally:
         if job is not None:
             job.close()
