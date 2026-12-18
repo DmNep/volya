@@ -248,8 +248,9 @@ def run(cfg, args, console, kept):
             if app.sound:
                 from . import _sound
                 _sound.play() if ok else _sound.error()
-            mark_done(window_title(os.getcwd()))     # разовый запуск: квадратик до активации окна
-            await_focus()
+            if not args.quiet:                         # в -q в stdout только ответ: никаких OSC-заголовков
+                mark_done(window_title(os.getcwd()))   # разовый запуск: квадратик до активации окна
+                await_focus()
             return 0 if ok else 1
 
         old_title = get_title()
