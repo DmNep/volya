@@ -328,16 +328,19 @@ def remember_paths():
 
 
 def read_remember():
-    """Всё, что помнит пользователь: глобальное + проектное. Пустая строка, если нечего показать."""
-    out = []
+    """Всё, что помнит пользователь: глобальное + проектное, без повторяющихся строк."""
+    seen, out = set(), []
     for path in remember_paths():
         try:
-            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if text:
-            out.append(text)
-    return "\n\n".join(out)
+        for line in text.splitlines():
+            line = line.strip()
+            if line and line not in seen:
+                seen.add(line)
+                out.append(line)
+    return "\n".join(out)
 
 
 @command("remember")
@@ -373,7 +376,7 @@ def _remember(app, args):
         old = target.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         pass
-    if old and arg in old.splitlines():
+    if arg in read_remember().splitlines():     # уже есть где-то: в этом файле или в другом
         c.line(t("remember.duplicate"))
         return
     text = f"{old}\n{arg}" if old else arg

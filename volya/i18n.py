@@ -141,7 +141,7 @@ Volya нужна модель. Выберите любой путь и запу�
     "remember.cleared": ("[reminders cleared for this project]", "[напоминания убраны]"),
     "remember.empty": ("[nothing remembered yet; try: /remember always use the venv]",
                        "[пока ничего нет; попробуй: /remember всегда используй venv]"),
-    "remember.shown": ("[reminders, {n} lines]", "[напоминания, строк: {n}]"),
+    "remember.shown": ("[reminders, {n} items]", "[напоминания, шт.: {n}]"),
     "remember.hint": ("[applies to this project from the next request; /remember - to clear]",
                       "[применится к этому проекту со следующего запроса; /remember - убрать]"),
     "remember.duplicate": ("[already remembered]", "[уже есть в заметках]"),

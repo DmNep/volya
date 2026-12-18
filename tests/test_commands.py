@@ -91,6 +91,18 @@ class RememberTests(Base):
         commands.dispatch(app2, "/remember общий факт")
         self.assertIn("общий факт", commands.read_remember())
 
+    def test_duplicate_across_files_is_shown_once(self):
+        proj = Path(self.tmp.name, "dup")
+        proj.mkdir()
+        app = self.make_app(str(proj))
+        commands.dispatch(app, "/remember одно и то же")
+        (Path(self.tmp.name, ".volya")).mkdir(exist_ok=True)
+        Path(self.tmp.name, ".volya", "remember.md").write_text("одно и то же\n", encoding="utf-8")
+        self.assertEqual(commands.read_remember().splitlines(), ["одно и то же"])
+        # сохранение повтора в проектный файл отклоняется
+        commands.dispatch(app, "/remember @p одно и то же")
+        self.assertFalse(pf := (proj / ".volya" / "remember.md").exists() and pf.read_text(encoding="utf-8").count("одно и то же") > 1)
+
     def test_remember_reaches_system_prompt(self):
         proj = Path(self.tmp.name, "proj2")
         proj.mkdir()
