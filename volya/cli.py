@@ -271,7 +271,7 @@ def interact(app):
 
     agent.poll_note = poll_note
     while True:
-        set_title("\u2800 " + window_title(os.getcwd()))   # плейсхолдер под спиннер
+        set_title(window_title(os.getcwd()))     # папка могла смениться, запущенная программа - перебить подпись
         console.write("\n")
         try:
             text = read_message(reader, ghost=offer(reply_text(agent.messages)))
