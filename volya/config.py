@@ -41,7 +41,7 @@ class Config:
     aliases: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
-    autocompact: float | None = None   # доля окна для просьбы сделать reset (None - авто, 0 - выключено)
+    autocompact: float | None = 0.0    # доля окна для просьбы сделать reset (0 - выключено, None - авто)
     speed: bool = False            # в счётчике скорость чтения промпта и генерации
     sound: bool = False           # звуковой сигнал после ответа модели ("дзинь-длин")
     profiles: dict = field(default_factory=dict)    # [profile."маска"]
@@ -115,7 +115,7 @@ def load(path: Path | None = None) -> Config:
     cfg.undo = bool(data.get("undo", False))
     cfg.speed = bool(data.get("speed", False))
     cfg.sound = bool(data.get("sound", False))
-    if "autocompact" in data:
+    if data.get("autocompact") is not None:
         try:
             cfg.autocompact = float(data["autocompact"] or 0)
         except (TypeError, ValueError):

@@ -29,7 +29,7 @@ class Agent:
         self.retry_delays = (1, 2, 4, 8)      # пауза перед каждым повтором временной ошибки
         self.sleep = time.sleep
         self.shadow = None                    # Shadow при включённом откате (--undo)
-        self.autocompact = 0.0                # доля окна для просьбы сделать reset: 0 - выключено, None - авто
+        self.autocompact = 0.0                # доля окна для просьбы сделать reset: 0 - выключено (по умолчанию), None - авто
         self.undo_wanted = False
         self._refused_summary = False
         self._save_failed = False
