@@ -11,7 +11,6 @@ import uuid
 from . import config
 from .spin import busy
 
-SPIN_AFTER = 10          # показывать спиннер, если команда дольше этого
 
 SHELL = os.environ.get("SHELL") or "/bin/sh"
 
@@ -39,7 +38,7 @@ def run_shell(command, timeout=120, cwd=None):
         p = _popen(command, timeout, cwd, subprocess.PIPE)
     except FileNotFoundError:
         return "[error: shell not found]"
-    spin = busy() if timeout > SPIN_AFTER else None
+    spin = busy()
     if spin:
         spin.__enter__()
     try:

@@ -10,6 +10,7 @@ from . import compact, images, prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
 from .compact import COMPACT_PROMPT
+from .spin import busy
 from .shadow import Shadow, ShadowError, branch_of
 
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
@@ -231,6 +232,8 @@ class Agent:
         if getattr(self.backend, "vision", False):
             for line in images.warnings(text):
                 self.console.line(line)
+        spin = busy()          # крутиться в заголовке, пока идёт весь ход: запрос к модели и её команды
+        spin.__enter__()
         try:
             try:
                 self._turn()
@@ -248,6 +251,7 @@ class Agent:
             self.save()
             return False
         finally:
+            spin.__exit__(None, None, None)
             self._finish_reply()
 
     def _hint_if_full(self):

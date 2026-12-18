@@ -18,7 +18,6 @@ PREFIX = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
           "$ProgressPreference='SilentlyContinue'; ")
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
-SPIN_AFTER = 10          # показывать спиннер, если команда дольше этого
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -83,7 +82,7 @@ def run_powershell(command, timeout=120, cwd=None, exe="powershell"):
     except FileNotFoundError:
         return f"[error: {exe} not found]"
     job = _new_job(p)
-    spin = busy() if timeout > SPIN_AFTER else None
+    spin = busy()
     if spin:
         spin.__enter__()
     try:
