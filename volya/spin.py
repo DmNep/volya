@@ -43,6 +43,12 @@ def _title_set(title):
 
 
 if os.name == "nt":
+    def _hidden(hwnd):
+        """Окно свёрнуто или скрыто - тогда имеет смысл мигать таскбаром."""
+        user32.IsIconic.argtypes = [ctypes.c_void_p]
+        user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+        return not (user32.IsIconic(hwnd) or user32.IsWindowVisible(hwnd))
+
     class _FLASHWINFO(ctypes.Structure):
         _fields_ = [("cbSize", ctypes.c_ulong), ("hwnd", ctypes.c_void_p), ("dwFlags", ctypes.c_ulong),
                     ("uCount", ctypes.c_uint), ("dwTimeout", ctypes.c_ulong)]
@@ -75,12 +81,14 @@ class busy:
         return self
 
     def _spin(self):
-        if self._hwnd:
-            _flash(self._hwnd, FLASHW_ALL)   # мигать, если окно свёрнуто/не в фокусе
         i = 0
+        last = 0.0                             # мигание не каждый кадр: только пока окно скрыто/свёрнуто
         while not self._stop.is_set():
             if self._title:
                 _title_set(f"{self._title} {_frames[i % len(_frames)]}")
+            if self._hwnd and time.monotonic() - last > 2.0:
+                last = time.monotonic()
+                _flash(self._hwnd, FLASHW_ALL) if _hidden(self._hwnd) else _flash(self._hwnd, FLASHW_STOP)
             i += 1
             self._stop.wait(self.speed)
         if self._hwnd:

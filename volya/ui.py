@@ -145,11 +145,15 @@ def _flash(hwnd, stop=False):
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
+    if not stop and not window_focused():
+        return                                      # окно и так в фокусе - мигать незачем (дёргалось бы каждые 0.15с)
 
     class FLASHWINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.UINT),
                     ("uCount", wintypes.UINT), ("dwTimeout", wintypes.UINT)]
 
+    if not stop and not window_focused():
+        return                                      # окно и так в фокусе - мигать незачем (дёргалось бы каждые 0.15с)
     fi = FLASHWINFO()
     fi.cbSize = ctypes.sizeof(FLASHWINFO)
     fi.hwnd = hwnd
