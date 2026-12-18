@@ -1,7 +1,9 @@
 """busy(): спиннер долгой работы в заголовке окна + мигание, если свёрнуто.
 
+В покое перед названием стоит пустая брайлевская ячейка «⠀» - плейсхолдер
+фиксированной ширины. Когда работа идёт, ячейка заменяется кадром спиннера,
+поэтому заголовок никогда не прыгает.
 Использование:  with busy():   ...долгая работа...
-Заголовок: было "Volya - harness" -> станет "⠋ Volya - harness".
 """
 import ctypes
 import threading
@@ -9,9 +11,17 @@ import time
 from ctypes import wintypes as w
 
 _frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+BLANK = "\u2800"                      # пустая ячейка Брайля: плейсхолдер
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+
+
+def rest_title(title):
+    """Название без кадра спиннера или плейсхолдера: "Volya - harness"."""
+    if title[:1] in _frames or title[:1] == BLANK:
+        title = title[2:]              # кадр/плейсхолдер + пробел
+    return title
 
 
 class _FLASHWINFO(ctypes.Structure):
@@ -32,7 +42,7 @@ def _flash(hwnd, flags):
 
 
 class busy:
-    """Контекст-менеджер: спиннер перед заголовком + мигание окна."""
+    """Контекст-менеджер: спиннер на месте плейсхолдера + мигание окна."""
 
     def __init__(self, speed=0.15):
         self.speed = speed
@@ -43,8 +53,8 @@ class busy:
         buf = ctypes.create_unicode_buffer(512)
         if kernel32.GetConsoleTitleW(buf, 512):
             title = buf.value
-            if title[:1] in _frames and len(title) > 1:   # след предыдущего спиннера
-                title = title[2:]
+            if title[:1] in _frames or title[:1] == BLANK:
+                title = title[2:]          # след предыдущего спиннера/плейсхолдера
             self._title = title
         else:
             self._title = ""
@@ -65,7 +75,7 @@ class busy:
         if self._hwnd:
             _flash(self._hwnd, FLASHW_STOP)
         if self._title:
-            kernel32.SetConsoleTitleW(self._title)
+            kernel32.SetConsoleTitleW(f"{BLANK} {self._title}")
 
     def __exit__(self, *exc):
         self._stop.set()
