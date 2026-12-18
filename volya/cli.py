@@ -137,6 +137,7 @@ def parse(argv):
     p.add_argument("-q", "--quiet", action="store_true", help=t("cli.quiet"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))
     p.add_argument("-s", "--session", metavar=t("cli.name"), help=t("cli.session"))
+    p.add_argument("-n", "--no-cwd", dest="nocwd", action="store_true", help=t("cli.nocwd"))
     p.add_argument("--list", action="store_true", help=t("cli.list"))
     p.add_argument("--fork", nargs="+", metavar=t("cli.name"), help=t("cli.fork"))
     p.add_argument("--undo", action="store_true", help=t("cli.undo"))
@@ -221,7 +222,13 @@ def run(cfg, args, console, kept):
             messages, usage, meta = session.load()
             agent.restore(messages, usage)
             console.line(t("cli.resume", name=session.name, n=len(messages)))
-            commands.warn_other_folder(console, meta)
+            _cwd = "" if args.nocwd else meta.get("cwd", "")
+            if _cwd and os.path.isdir(_cwd):
+                os.chdir(_cwd)
+                agent.follow_cwd()
+                console.line(t("cwd.returned", then=_cwd))
+            elif _cwd:
+                commands.warn_other_folder(console, meta)
         app = App(cfg, agent, console)
         app.banner()
 

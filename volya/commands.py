@@ -201,8 +201,19 @@ def _cwd(app, args):
 
 
 def warn_other_folder(console, meta):
-    if meta.get("cwd") and os.path.normcase(meta["cwd"]) != os.path.normcase(os.getcwd()):
-        console.line(t("cwd.other", then=meta['cwd'], now=os.getcwd()))
+    if meta.get("cwd"):
+        console.line(t("cwd.other", then=meta["cwd"]))
+
+
+def enter_session_folder(app, meta):
+    """Если сессия работала в существующей папке - перейти в неё."""
+    cwd = meta.get("cwd", "")
+    if cwd and os.path.isdir(cwd):
+        os.chdir(cwd)
+        app.agent.follow_cwd()
+        app.console.line(t("cwd.returned", then=cwd))
+        return True
+    return False
 
 
 # --- сессии, откат, контекст, навыки ------------------------------------
@@ -221,6 +232,10 @@ def _session(app, args):
     from .session import Session
     c, a = app.console, app.agent
     sessions = Session.all()
+    stay = False
+    if args.split()[-1:] in (["-n"], ["--no-cwd"]):
+        stay = True
+        args = args.rsplit(None, 1)[0]
     if not args:
         if not sessions:
             c.line(t("session.no_saved"))
@@ -245,7 +260,10 @@ def _session(app, args):
         return
     meta = a.open_session(target)
     c.line(t("session.opened", name=target.name, n=len(a.messages)))
-    warn_other_folder(c, meta)
+    if stay:
+        return
+    if not enter_session_folder(app, meta):
+        warn_other_folder(c, meta)
 
 
 @command("new")
