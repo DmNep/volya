@@ -11,6 +11,7 @@ from unittest import mock
 from evals.__main__ import run_task, summary
 from evals.tasks import CSV_SOUTH, TASKS
 from volya import commands, config, probe, profiles, tools, trace
+from volya.tools import TOOL_NAME
 from volya.backends import AnthropicBackend, OpenAIBackend, make
 from volya.backends.base import ThinkSplitter
 from volya.cli import App, build_agent
@@ -125,7 +126,7 @@ class EmptyAndStepsTests(Base):
     def test_max_steps_stops_a_looping_model(self):
         a = self.openai_agent()
         a.max_steps = 3
-        self.srv.replies += [fs.openai_tool("powershell", '{"command": "x"}', f"c{i}") for i in range(10)]
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, '{"command": "x"}', f"c{i}") for i in range(10)]
         with mock.patch.object(tools, "run_command", return_value="r"):
             a.ask("x")
         self.assertEqual(len(self.srv.requests), 3)
@@ -139,7 +140,7 @@ class TraceTests(Base):
     def test_model_tool_and_error_events(self):
         a = self.openai_agent()
         a.retry_delays = (0,)
-        self.srv.replies += [("error", 503, "busy"), fs.openai_tool("powershell", '{"command": "Get-Date"}'),
+        self.srv.replies += [("error", 503, "busy"), fs.openai_tool(TOOL_NAME, '{"command": "Get-Date"}'),
                              fs.openai_text("ok")]
         with mock.patch.object(tools, "run_command", return_value="вывод\n[exit 3]"):
             a.ask("x")
@@ -170,7 +171,7 @@ class ProbeTests(Base):
 
     def test_good_server(self):
         ok, out, be = self.probe([fs.openai_text("OK", reasoning="hm"),
-                                  fs.openai_tool("powershell", json.dumps({"command": probe.COMMAND})),
+                                  fs.openai_tool(TOOL_NAME, json.dumps({"command": probe.COMMAND})),
                                   fs.openai_text("4721")])
         self.assertTrue(ok, out)
         self.assertNotIn("[НЕТ]", out)
@@ -184,7 +185,7 @@ class ProbeTests(Base):
 
     def test_mangled_arguments_and_missing_usage(self):
         ok, out, _ = self.probe([fs.openai_text("OK", usage=None),
-                                 fs.openai_tool("powershell", json.dumps({"command": "Write-Output '????'"})),
+                                 fs.openai_tool(TOOL_NAME, json.dumps({"command": "Write-Output '????'"})),
                                  fs.openai_text("4721")])
         self.assertFalse(ok)
         self.assertIn("[НЕТ] аргументы", out)
@@ -196,7 +197,7 @@ class ProbeTests(Base):
 
     def test_probe_never_executes_commands(self):
         with mock.patch.object(tools, "run_command", side_effect=AssertionError("выполнено!")):
-            self.probe([fs.openai_text("OK"), fs.openai_tool("powershell", '{"command": "Remove-Item x"}'),
+            self.probe([fs.openai_text("OK"), fs.openai_tool(TOOL_NAME, '{"command": "Remove-Item x"}'),
                         fs.openai_text("4721")])
 
 

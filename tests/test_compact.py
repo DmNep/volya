@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from volya import cli, commands, compact, config, tools, winproc
+from volya.tools import TOOL_NAME
 from volya.backends import AnthropicBackend
 from volya.cli import App
 from volya.session import Session, clean_name
@@ -33,7 +34,7 @@ class PureTests(unittest.TestCase):
     def test_shrink_keeps_pairs_and_original(self):
         history = [{"role": "user", "content": "задача"}]
         for i in range(8):
-            history += [{"role": "assistant", "content": [{"type": "tool_use", "id": str(i), "name": "powershell",
+            history += [{"role": "assistant", "content": [{"type": "tool_use", "id": str(i), "name": TOOL_NAME,
                                                            "input": {"command": "к" * 5000}}]},
                         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": str(i),
                                                       "content": "в" * 5000}]}]
@@ -62,7 +63,7 @@ class ResetTests(Base):
 
     def test_output_next_to_reset_is_not_lost(self):
         a = self.openai_agent()
-        both = fs.openai_tool("powershell", '{"command": "Get-Stock"}', "c1")
+        both = fs.openai_tool(TOOL_NAME, '{"command": "Get-Stock"}', "c1")
         second = fs.openai_tool("reset", json.dumps({"summary": "итог"}), "c2")
         for event in second[:2]:                       # два вызова в одном ответе
             event["choices"][0]["delta"]["tool_calls"][0]["index"] = 1
@@ -86,7 +87,7 @@ class ResetTests(Base):
 
     def test_overflow_is_recovered_and_task_continues(self):
         a = self.openai_agent()
-        self.srv.replies += [fs.openai_tool("powershell", '{"command": "Get-Big"}'), OVERFLOW,
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, '{"command": "Get-Big"}'), OVERFLOW,
                              reset_call("прочитал большой файл"), fs.openai_text("доделал")]
         with mock.patch.object(tools, "run_command", return_value="ы" * 15000):
             self.assertTrue(a.ask("разбери файл"))
@@ -109,7 +110,7 @@ class ResetTests(Base):
     def test_big_fresh_output_triggers_the_notice_early(self):
         a = self.openai_agent()
         a.backend.context, a.autocompact = 10000, 0.75
-        self.srv.replies += [fs.openai_tool("powershell", '{"command": "x"}', usage=(4000, 10)), fs.openai_text("ок")]
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, '{"command": "x"}', usage=(4000, 10)), fs.openai_text("ок")]
         with mock.patch.object(tools, "run_command", return_value="д" * 15000):
             a.ask("x")
         self.assertIn("volya: context is", json.dumps(self.srv.requests[1][1], ensure_ascii=False))
@@ -124,7 +125,7 @@ class ResetTests(Base):
     def test_old_outputs_cut_when_model_ignores_the_notice(self):
         a = self.openai_agent()
         a.backend.context, a.autocompact = 100, 0.5
-        self.srv.replies += [fs.openai_tool("powershell", '{"command": "x"}', f"c{i}", usage=(95, 1)) for i in range(4)]
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, '{"command": "x"}', f"c{i}", usage=(95, 1)) for i in range(4)]
         self.srv.replies.append(fs.openai_text("всё"))
         with mock.patch.object(tools, "run_command", return_value="д" * 5000):
             a.ask("x")
@@ -263,7 +264,7 @@ class CarriedNotesTests(unittest.TestCase):
     def test_meter_and_reset_request_are_not_carried(self):
         out = ("файл найден\n[exit 0]\n[context 18926/32768 tok 57% | total in 92098 out 4862 | $0.012 | 1464s]"
                "\n[volya: context is 77% full. Call `reset` now with a summary of everything worth keeping.]")
-        calls = [{"type": "tool_use", "id": "1", "name": "powershell", "input": {"command": "dir"}}]
+        calls = [{"type": "tool_use", "id": "1", "name": TOOL_NAME, "input": {"command": "dir"}}]
         step, = compact.steps_of(calls, [{"type": "tool_result", "tool_use_id": "1", "content": out}], 6000)
         self.assertEqual(step, "$ dir\nфайл найден\n[exit 0]")
 

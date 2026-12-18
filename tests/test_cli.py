@@ -1,4 +1,6 @@
+from volya.tools import TOOL_NAME
 import io
+import shutil
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -157,6 +159,10 @@ class SessionFlagsTests(CliBase):
         self.assertIn("из 0.2", out)
 
 
+HAS_GIT = shutil.which("git") is not None
+
+
+@unittest.skipUnless(HAS_GIT, "нужен git в PATH")
 class FlagsTests(CliBase):
     def test_autocompact_and_undo_shown_in_banner(self):
         self.srv.replies.append(fs.openai_text("ок"))
@@ -181,7 +187,7 @@ class FlagsTests(CliBase):
     def test_undo_refused_in_drive_root(self):
         self.srv.replies.append(fs.openai_text("ок"))
         old = os.getcwd()
-        os.chdir(os.path.splitdrive(old)[0] + "\\")
+        os.chdir(os.path.splitdrive(old)[0] + ("/" if os.name != "nt" else "\\"))
         self.addCleanup(os.chdir, old)
         code, out = self.main("--undo", "-p", "x")
         self.assertEqual(code, 0)
@@ -276,7 +282,7 @@ if __name__ == "__main__":
 
 class QuietTests(CliBase):
     def test_quiet_prints_only_the_answer(self):
-        self.srv.replies += [fs.openai_tool("powershell", '{"command": "echo привет"}'), fs.openai_text("готово: привет")]
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, '{"command": "echo привет"}'), fs.openai_text("готово: привет")]
         code, out = self.main("-q", "-p", "скажи привет")
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), "готово: привет")

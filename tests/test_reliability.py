@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from volya import tools, winproc
+from volya.tools import TOOL_NAME
 
 from . import fakeserver as fs
 from .helpers import Base
@@ -82,14 +83,14 @@ class RetryTests(Base):
 
 class ToolFailureTests(Base):
     def test_tool_exception_becomes_text(self):
-        self.srv.replies += [fs.anthropic_tool("powershell", json.dumps({"command": "x"})), fs.anthropic_text("ясно")]
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "x"})), fs.anthropic_text("ясно")]
         a = self.anthropic_agent()
         with mock.patch.object(tools, "run_command", side_effect=RuntimeError("сломалось")):
             self.assertTrue(a.ask("x"))
         self.assertIn("RuntimeError: сломалось", a.messages[2]["content"][0]["content"])
 
     def test_interrupt_inside_tool_leaves_valid_history(self):
-        self.srv.replies.append(fs.anthropic_tool("powershell", json.dumps({"command": "sleep"})))
+        self.srv.replies.append(fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "sleep"})))
         a = self.anthropic_agent()
         with mock.patch.object(tools, "run_command", side_effect=KeyboardInterrupt):
             self.assertFalse(a.ask("долго"))

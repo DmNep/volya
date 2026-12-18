@@ -5,6 +5,7 @@ from volya.backends import AnthropicBackend, BackendError, OpenAIBackend, make
 from volya.backends.openai import to_openai
 from volya.config import BackendSpec
 from volya.tools import TOOLS
+from volya.tools import TOOL_NAME
 
 from . import fakeserver as fs
 from .helpers import Base
@@ -28,7 +29,7 @@ class AnthropicTests(Base):
         self.assertEqual({k.lower(): v for k, v in headers.items()}.get("x-api-key"), "secret")
 
     def test_tool_use_assembled_from_json_pieces(self):
-        self.srv.replies.append(fs.anthropic_tool("powershell", json.dumps({"command": "echo привет"}), text="сейчас"))
+        self.srv.replies.append(fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo привет"}), text="сейчас"))
         r = self.be().stream("s", [], TOOLS)
         self.assertEqual(r.blocks[0], {"type": "text", "text": "сейчас"})
         self.assertEqual(r.blocks[1]["input"], {"command": "echo привет"})
@@ -36,7 +37,7 @@ class AnthropicTests(Base):
         self.assertEqual(r.stop_reason, "tool_use")
 
     def test_invalid_tool_json_becomes_marker_not_empty_dict(self):
-        self.srv.replies.append(fs.anthropic_tool("powershell", '{"command": "echo'))
+        self.srv.replies.append(fs.anthropic_tool(TOOL_NAME, '{"command": "echo'))
         r = self.be().stream("s", [], TOOLS)
         self.assertIn("_invalid_json", r.blocks[0]["input"])
 
@@ -83,7 +84,7 @@ class OpenAITests(Base):
         path, body, _ = self.srv.requests[0]
         self.assertEqual(path, "/v1/chat/completions")
         self.assertEqual(body["messages"][0], {"role": "system", "content": "sys"})
-        self.assertEqual(body["tools"][0]["function"]["name"], "powershell")
+        self.assertEqual(body["tools"][0]["function"]["name"], TOOL_NAME)
 
     def test_timings_are_read_and_generation_speed(self):
         self.srv.replies.append(fs.openai_text(
@@ -93,13 +94,13 @@ class OpenAITests(Base):
         self.assertEqual((r.prompt_tps, r.decode_tps), (1500.4, 42.2))
 
     def test_tool_call_arguments_in_chunks(self):
-        self.srv.replies.append(fs.openai_tool("powershell", json.dumps({"command": "Get-Date"})))
+        self.srv.replies.append(fs.openai_tool(TOOL_NAME, json.dumps({"command": "Get-Date"})))
         r = self.be().stream("s", [], TOOLS)
-        self.assertEqual(r.blocks, [{"type": "tool_use", "id": "call_1", "name": "powershell",
+        self.assertEqual(r.blocks, [{"type": "tool_use", "id": "call_1", "name": TOOL_NAME,
                                      "input": {"command": "Get-Date"}}])
 
     def test_invalid_arguments_marker(self):
-        self.srv.replies.append(fs.openai_tool("powershell", '{"command": "x'))
+        self.srv.replies.append(fs.openai_tool(TOOL_NAME, '{"command": "x'))
         r = self.be().stream("s", [], TOOLS)
         self.assertIn("_invalid_json", r.blocks[0]["input"])
 
@@ -124,7 +125,7 @@ class OpenAITests(Base):
             {"role": "user", "content": "сделай"},
             {"role": "assistant", "content": [
                 {"type": "text", "text": "ок"},
-                {"type": "tool_use", "id": "c1", "name": "powershell", "input": {"command": "ls"}}]},
+                {"type": "tool_use", "id": "c1", "name": TOOL_NAME, "input": {"command": "ls"}}]},
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "file.txt"}]},
         ]
         m = to_openai("SYS", history)

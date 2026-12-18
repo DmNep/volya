@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 from volya import commands, config, tools
+from volya.tools import TOOL_NAME
 from volya.backends import AnthropicBackend, OpenAIBackend, make
 from volya.cli import App
 from volya.config import BackendSpec
@@ -103,8 +104,8 @@ class AutocompactTests(Base):
 
     def test_notice_goes_to_the_model_once(self):
         a = self.agent()
-        self.run_turn(a, [fs.openai_tool("powershell", '{"command": "x"}', "c1", usage=(60, 10)),
-                          fs.openai_tool("powershell", '{"command": "y"}', "c2", usage=(80, 10)),
+        self.run_turn(a, [fs.openai_tool(TOOL_NAME, '{"command": "x"}', "c1", usage=(60, 10)),
+                          fs.openai_tool(TOOL_NAME, '{"command": "y"}', "c2", usage=(80, 10)),
                           fs.openai_text("конец", usage=(90, 5))])
         first = a.messages[2]["content"][0]["content"]
         second = a.messages[4]["content"][0]["content"]
@@ -114,17 +115,17 @@ class AutocompactTests(Base):
 
     def test_disabled_by_default_and_below_threshold(self):
         a = self.agent(ratio=0)
-        self.run_turn(a, [fs.openai_tool("powershell", '{"command": "x"}', usage=(90, 5)), fs.openai_text("ок")])
+        self.run_turn(a, [fs.openai_tool(TOOL_NAME, '{"command": "x"}', usage=(90, 5)), fs.openai_text("ок")])
         self.assertNotIn("volya:", a.messages[2]["content"][0]["content"])
         a2 = self.agent(ratio=0.95)
-        self.run_turn(a2, [fs.openai_tool("powershell", '{"command": "x"}', usage=(60, 5)), fs.openai_text("ок")])
+        self.run_turn(a2, [fs.openai_tool(TOOL_NAME, '{"command": "x"}', usage=(60, 5)), fs.openai_text("ок")])
         self.assertNotIn("volya:", a2.messages[2]["content"][0]["content"])
 
     def test_notice_again_after_reset(self):
         a = self.agent()
-        self.run_turn(a, [fs.openai_tool("powershell", '{"command": "x"}', "c1", usage=(70, 5)),
+        self.run_turn(a, [fs.openai_tool(TOOL_NAME, '{"command": "x"}', "c1", usage=(70, 5)),
                           fs.openai_tool("reset", json.dumps({"summary": "итог"}), "c2", usage=(80, 5)),
-                          fs.openai_tool("powershell", '{"command": "y"}', "c3", usage=(75, 5)),
+                          fs.openai_tool(TOOL_NAME, '{"command": "y"}', "c3", usage=(75, 5)),
                           fs.openai_text("конец")])
         self.assertEqual(a.messages[0]["content"].splitlines()[1], "итог")
         self.assertIn("volya: context is", a.messages[2]["content"][0]["content"])   # после reset снова можно напомнить

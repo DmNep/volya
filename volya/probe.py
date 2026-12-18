@@ -11,9 +11,15 @@ SYSTEM = "You are testing an API connection. Follow the instruction exactly and 
 if os.name == "nt":
     TOOL = "powershell"
     COMMAND = "Write-Output 'проверка C:\\temp\\файл'"
+    EXPECTS = ("проверка", "C:\\temp\\файл")
 else:
     TOOL = "bash"
     COMMAND = "echo 'проверка /tmp/файл'"
+    EXPECTS = ("проверка", "/tmp/файл")
+
+
+def ALL_OK(got):
+    return isinstance(got, str) and all(e in got for e in EXPECTS)
 
 
 def _call(backend, messages, thoughts):
@@ -52,7 +58,7 @@ def run(backend, out):
                  call["name"] if call else t("probe.answered_text")):
         return False
     got = call["input"].get("command")
-    intact = check(isinstance(got, str) and "проверка" in got and "C:\\temp\\файл" in got,
+    intact = check(isinstance(got, str) and ALL_OK(got),
                    t("probe.args"), repr(got if got is not None else call["input"])[:120])
 
     history = [ask, {"role": "assistant", "content": r.blocks},

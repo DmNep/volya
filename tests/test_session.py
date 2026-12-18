@@ -1,4 +1,5 @@
 import json
+from volya.tools import TOOL_NAME
 import os
 import subprocess
 import sys
@@ -153,7 +154,7 @@ class AgentSessionTests(Base):
     def test_restore_closes_dangling_tool_call(self):
         a = self.anthropic_agent()
         dangling = [U("запусти"), {"role": "assistant", "content": [
-            {"type": "tool_use", "id": "t9", "name": "powershell", "input": {"command": "ls"}}]}]
+            {"type": "tool_use", "id": "t9", "name": TOOL_NAME, "input": {"command": "ls"}}]}]
         a.restore(dangling, {})
         self.assertEqual(a.messages[-1]["role"], "user")
         self.assertEqual(a.messages[-1]["content"][0]["tool_use_id"], "t9")
@@ -202,7 +203,7 @@ class AgentSessionTests(Base):
 class KillTests(Base):
     def test_session_survives_kill_during_tool_call(self):
         """Критерий вехи: возобновление после жёсткого убийства процесса посреди команды."""
-        self.srv.replies.append(fs.openai_tool("powershell", json.dumps({"command": "Start-Sleep 90"})))
+        self.srv.replies.append(fs.openai_tool(TOOL_NAME, json.dumps({"command": "Start-Sleep 90"})))
         env = dict(os.environ, VOLYA_HOME=self.tmp.name, VOLYA_BASE_URL=self.srv.url + "/v1",
                    PYTHONPATH=str(Path(__file__).resolve().parent.parent), PYTHONIOENCODING="utf-8")
         p = subprocess.Popen([sys.executable, "-m", "volya", "-s", "убитая", "-p", "сделай долгое"],

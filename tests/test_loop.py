@@ -1,3 +1,4 @@
+from volya.tools import TOOL_NAME
 import json
 import sys
 import unittest
@@ -17,7 +18,7 @@ WIN = sys.platform == "win32"
 class LoopTests(Base):
     def test_tool_call_then_answer(self):
         self.srv.replies += [
-            fs.anthropic_tool("powershell", json.dumps({"command": "echo привет"})),
+            fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo привет"})),
             fs.anthropic_text("Готово"),
         ]
         a = self.anthropic_agent()
@@ -55,7 +56,7 @@ class LoopTests(Base):
         self.assertEqual(len(a.messages), 2)
 
     def test_bad_arguments_are_reported_to_the_model(self):
-        self.srv.replies += [fs.anthropic_tool("powershell", '{"command": "echo'), fs.anthropic_text("понял")]
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, '{"command": "echo'), fs.anthropic_text("понял")]
         a = self.anthropic_agent()
         a.ask("x")
         self.assertIn("[error", a.messages[2]["content"][0]["content"])
@@ -69,7 +70,7 @@ class LoopTests(Base):
 
     def test_openai_backend_full_cycle(self):
         self.srv.replies += [
-            fs.openai_tool("powershell", json.dumps({"command": "echo ok"})),
+            fs.openai_tool(TOOL_NAME, json.dumps({"command": "echo ok"})),
             fs.openai_text("все хорошо", reasoning="проверю"),
         ]
         a = self.openai_agent()
@@ -82,7 +83,7 @@ class LoopTests(Base):
 @unittest.skipUnless(WIN, "нужен PowerShell")
 class NoteTests(Base):
     def test_note_reaches_the_model_with_the_next_step(self):
-        self.srv.replies += [fs.anthropic_tool("powershell", json.dumps({"command": "echo раз"})),
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
                              fs.anthropic_text("учёл")]
         a = self.anthropic_agent()
         notes = ["не трогай папку data", ""]
@@ -93,7 +94,7 @@ class NoteTests(Base):
         self.assertIn("раз", sent)
 
     def test_no_note_changes_nothing(self):
-        self.srv.replies += [fs.anthropic_tool("powershell", json.dumps({"command": "echo раз"})),
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
                              fs.anthropic_text("ок")]
         a = self.anthropic_agent()
         a.poll_note = lambda: ""
@@ -124,7 +125,7 @@ class FailureTests(Base):
     def test_repair_drops_dangling_tool_use(self):
         a = self.anthropic_agent()
         a.messages = [{"role": "user", "content": "x"},
-                      {"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": "powershell",
+                      {"role": "assistant", "content": [{"type": "tool_use", "id": "1", "name": TOOL_NAME,
                                                          "input": {"command": "ls"}}]}]
         a.repair()
         self.assertEqual(len(a.messages), 1)

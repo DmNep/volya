@@ -1,3 +1,4 @@
+from volya.tools import TOOL_NAME
 import tempfile
 import unittest
 from pathlib import Path
@@ -324,7 +325,7 @@ class OfferTests(unittest.TestCase):
         messages = [
             {"role": "assistant", "content": [
                 {"type": "text", "text": "Сначала проверю окно.\nОткрыть блокнот"},
-                {"type": "tool_use", "id": "1", "name": "powershell", "input": {}},
+                {"type": "tool_use", "id": "1", "name": TOOL_NAME, "input": {}},
             ]},
             {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "ok"}]},
         ]

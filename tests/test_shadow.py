@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from volya import commands, config, shadow, tools
+from volya.tools import TOOL_NAME
 from volya.cli import App
 from volya.shadow import Shadow, ShadowError
 
@@ -163,7 +164,7 @@ class AgentUndoTests(ShadowBase):
         return "сделано"
 
     def run_turn(self, a, text="измени файлы"):
-        self.srv.replies += [fs.openai_tool("powershell", json.dumps({"command": "x"})), fs.openai_text("готово")]
+        self.srv.replies += [fs.openai_tool(TOOL_NAME, json.dumps({"command": "x"})), fs.openai_text("готово")]
         with mock.patch.object(tools, "run_command", side_effect=self.edit_files):
             return a.ask(text)
 
