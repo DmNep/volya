@@ -5,3 +5,9 @@ dist/
 build/
 *.egg-info/
 evals/results/
+screenkit/
+run-glm.ps1
+screenshot*.png
+screenshot*_out.txt
+google_search.png
+google_search.txt
