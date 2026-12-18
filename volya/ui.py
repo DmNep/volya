@@ -121,6 +121,11 @@ class Linker:
 _DONE_MARK = "\u28ff"            # все точки Брайля: заметный квадратик в конце заголовка
 
 
+import threading
+
+_title_lock = threading.Lock()   # SetConsoleTitleW не потокобезопасна: спиннер и watcher могут затереть друг друга
+
+
 def _console_window():
     """Окно консоли этого процесса или None. Подключается к консоли, если она не наша."""
     import ctypes
@@ -151,9 +156,6 @@ def _flash(hwnd, stop=False):
     class FLASHWINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.UINT),
                     ("uCount", wintypes.UINT), ("dwTimeout", wintypes.UINT)]
-
-    if not stop and not window_focused():
-        return                                      # окно и так в фокусе - мигать незачем (дёргалось бы каждые 0.15с)
     fi = FLASHWINFO()
     fi.cbSize = ctypes.sizeof(FLASHWINFO)
     fi.hwnd = hwnd
@@ -208,17 +210,18 @@ def get_title():
 
 def set_title(text):
     """Подпись окна: Windows - заголовок окна; POSIX - escape-последовательность OSC 0."""
-    if not text:
-        return
-    if os.name == "nt":
-        import ctypes
-        ctypes.windll.kernel32.SetConsoleTitleW(text)
-    else:
-        try:
-            sys.stdout.write(f"\x1b]0;{text}\a")
-            sys.stdout.flush()
-        except Exception:
-            pass
+    with _title_lock:
+        if not text:
+            return
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleTitleW(text)
+        else:
+            try:
+                sys.stdout.write(f"\x1b]0;{text}\a")
+                sys.stdout.flush()
+            except Exception:
+                pass
 
 
 def window_title(cwd):

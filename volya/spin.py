@@ -31,15 +31,17 @@ def _title_get():
 
 def _title_set(title):
     global _last_title
-    if os.name == "nt":
-        kernel32.SetConsoleTitleW(title)
-    else:
-        _last_title = title
-        try:
-            sys.stdout.write(f"\x1b]0;{title}\a")
-            sys.stdout.flush()
-        except Exception:
-            pass
+    from .ui import _title_lock
+    with _title_lock:
+        if os.name == "nt":
+            kernel32.SetConsoleTitleW(title)
+        else:
+            _last_title = title
+            try:
+                sys.stdout.write(f"\x1b]0;{title}\a")
+                sys.stdout.flush()
+            except Exception:
+                pass
 
 
 if os.name == "nt":

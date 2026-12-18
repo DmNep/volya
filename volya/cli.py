@@ -279,11 +279,15 @@ def await_focus():
 
     def watch():
         deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
+        was_focused = window_focused()              # смотреть на окно уже во время ответа -
+        while time.monotonic() < deadline:          # маркер всё равно должен быть виден
             time.sleep(0.25)
-            if window_focused():
-                unmark_done(get_title())
+            focused = window_focused()
+            title = get_title()
+            if focused and not was_focused and title.endswith("\u28ff"):
+                unmark_done(title)                  # сняли: пользователь вернулся и посмотрел
                 return
+            was_focused = focused
 
     _focus_watcher = threading.Thread(target=watch, daemon=True)
     _focus_watcher.start()
