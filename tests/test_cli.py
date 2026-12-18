@@ -163,6 +163,57 @@ HAS_GIT = shutil.which("git") is not None
 
 
 @unittest.skipUnless(HAS_GIT, "нужен git в PATH")
+class QueueTests(CliBase):
+    def queue_file(self, lines):
+        path = os.path.join(self.tmp.name, "tasks.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+        return path
+
+    def test_queue_runs_tasks_in_one_session(self):
+        self.srv.replies += [fs.openai_text("ответ на первую"), fs.openai_text("ответ на вторую")]
+        path = self.queue_file(["первая задача", "# комментарий", "вторая задача"])
+        code, out = self.main("--queue", path, "-s", "очередь")
+        self.assertEqual(code, 0)
+        self.assertIn("ответ на первую", out)
+        self.assertIn("ответ на вторую", out)
+        self.assertIn("задача 1/2", out)
+        self.assertIn("задача 2/2", out)
+        # обе задачи и их ответы в одной сессии
+        messages, _usage, _meta = Session("очередь").load()
+        users = [m["content"] for m in messages if m["role"] == "user"]
+        self.assertTrue(any("первая задача" in str(u) for u in users))
+        self.assertTrue(any("вторая задача" in str(u) for u in users))
+
+    def test_queue_at_file_is_one_task(self):
+        self.srv.replies += [fs.openai_text("ответ на файл")]
+        body = os.path.join(self.tmp.name, "big.txt")
+        with open(body, "w", encoding="utf-8") as f:
+            f.write("строка один\nстрока два")
+        code, out = self.main("--queue", "@" + body, "-s", "одна", "-q")
+        self.assertEqual(code, 0)
+        messages, _usage, _meta = Session("одна").load()
+        users = [str(m["content"]) for m in messages if m["role"] == "user"]
+        self.assertEqual(sum("строка один" in u for u in users), 1)
+        self.assertTrue(any("строка два" in u for u in users))
+
+    def test_queue_missing_and_empty(self):
+        code, out = self.main("--queue", os.path.join(self.tmp.name, "нет.txt"), "-p", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("нет такого файла очереди", out)
+        code, out = self.main("--queue", self.queue_file(["# только комментарий"]), "-p", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("файл очереди пуст", out)
+
+    def test_queue_quiet_prints_answers(self):
+        self.srv.replies += [fs.openai_text("а-ответ"), fs.openai_text("б-ответ")]
+        path = self.queue_file(["а", "б"])
+        code, out = self.main("--queue", path, "-s", "тихая", "-q")
+        self.assertEqual(code, 0)
+        self.assertNotIn("очередь:", out)          # служебные строки - в консоль, не в stdout
+        self.assertIn("б-ответ", out)              # печатается ответ последней задачи
+
+
 class FlagsTests(CliBase):
     def test_autocompact_and_undo_shown_in_banner(self):
         self.srv.replies.append(fs.openai_text("ок"))

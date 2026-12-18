@@ -6,6 +6,7 @@ import io
 import os
 import sys
 import time
+from pathlib import Path
 
 from . import __version__, commands, config, probe, profiles
 from .backends import BackendError, make
@@ -139,6 +140,8 @@ def parse(argv):
     p = argparse.ArgumentParser(prog="volya", description=t("cli.description", platform=plat),
                                 epilog=t("cli.docs"))
     p.add_argument("-p", "--prompt", nargs="+", metavar=t("cli.task"), help=t("cli.prompt"))
+    p.add_argument("--queue", metavar=t("cli.tasks_file"),
+                   help=t("cli.queue", example="tasks.txt, @file.txt"))
     p.add_argument("-q", "--quiet", action="store_true", help=t("cli.quiet"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))
     p.add_argument("-s", "--session", metavar=t("cli.name"), help=t("cli.session"))
@@ -162,7 +165,7 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     cfg = config.load()          # раньше разбора аргументов: язык --help берётся из конфига
     args = parse(sys.argv[1:] if argv is None else argv)
-    if not (args.quiet and args.prompt):
+    if not (args.quiet and (args.prompt or args.queue)):
         return run(cfg, args, Console(), {})
     sink, kept = io.StringIO(), {}
     code = run(cfg, args, Console(sink), kept)
@@ -180,7 +183,53 @@ def final_answer(agent):
     return ""
 
 
+def read_tasks(path, console):
+    """Очередь: файл, по строке на задачу (# - комментарий); @путь.txt - весь файл как одна задача."""
+    if path.startswith("@"):
+        src = path[1:]
+        try:
+            text = Path(src).read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            console.line(t("queue.no_file", path=src))
+            return None
+        return [text] if text else []
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        console.line(t("queue.no_file", path=path))
+        return None
+    return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+
+
 def run(cfg, args, console, kept):
+    """Обычный запуск: один запрос (-p) или интерактив. Очередь (--queue) обрабатывается внутри."""
+    if args.queue:
+        return run_queue(cfg, args, console, kept)
+    return run_single(cfg, args, console, kept)
+
+
+def run_queue(cfg, args, console, kept):
+    """Задачи из файла подряд, в одной сессии: каждая следующая видит контекст предыдущих."""
+    tasks = read_tasks(args.queue, console)
+    if tasks is None:
+        return 2
+    if not tasks:
+        console.line(t("queue.empty"))
+        return 2
+    console.line(t("queue.start", n=len(tasks)))
+    code = 0
+    for i, task in enumerate(tasks, 1):
+        console.line(t("queue.item", i=i, n=len(tasks), text=task[:80]))
+        args.prompt = task.split()
+        rc = run_single(cfg, args, console, kept)
+        if rc:
+            code = rc
+            break
+    console.line(t("queue.done", code=code))
+    return code
+
+
+def run_single(cfg, args, console, kept):
     name = args.backend or cfg.default
     if name not in cfg.backends:
         console.line(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
@@ -249,7 +298,7 @@ def run(cfg, args, console, kept):
             if app.sound:
                 from . import _sound
                 _sound.play() if ok else _sound.error()
-            if not args.quiet:                         # в -q в stdout только ответ: никаких OSC-заголовков
+            if not args.quiet and not args.queue:      # в -q в stdout только ответ; в очереди не ждём фокус
                 mark_done(window_title(os.getcwd()))   # разовый запуск: квадратик до активации окна
                 await_focus()
             return 0 if ok else 1
