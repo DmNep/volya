@@ -243,7 +243,7 @@ def run(cfg, args, console, kept):
             console.line(agent.meter())
             if app.sound:
                 from . import _sound
-                _sound.play()
+                _sound.play() if ok else _sound.error()
             return 0 if ok else 1
 
         old_title = get_title()

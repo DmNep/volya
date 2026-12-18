@@ -12,15 +12,18 @@ import wave
 from io import BytesIO
 
 SR = 44100
-_E5, _G5, _A5, _B5, _E6 = 659.25, 783.99, 880.0, 987.77, 1318.51
+_E5, _A5 = 659.25, 880.0
+_A4, _E4 = 440.0, 329.63
+_VOL = 0.22
 
-# (частота, мс) - "дзинь-длин": E5 -> A5, две восходящие ноты
+# успех: "дзинь-длин" E5 -> A5 (восходящие); ошибка: "бз-з" A4 -> E4 (нисходящие)
 _NOTES = ((_E5, 130), (_A5, 220))
-_data = None
+_ERR_NOTES = ((_A4, 150), (0, 50), (_E4, 300))
+_cache = {}
 _lock = threading.Lock()
 
 
-def _tone(freq, ms, vol=0.35):
+def _tone(freq, ms, vol=_VOL):
     n = int(SR * ms / 1000)
     out = bytearray()
     for i in range(n):
@@ -31,11 +34,13 @@ def _tone(freq, ms, vol=0.35):
     return out
 
 
-def _wav():
+def _wav(notes_key="ok"):
     global _data
+    notes = _NOTES if notes_key == "ok" else _ERR_NOTES
     with _lock:
-        if _data is None:
-            body = b"".join(_tone(f, ms) for f, ms in _NOTES)
+        if notes_key not in _cache:
+            body = b"".join(b"\x00\x00" * int(SR * gap / 1000) if f == 0 else _tone(f, ms)
+                            for f, ms in notes)
             buf = BytesIO()
             w = wave.open(buf, "w")
             w.setnchannels(1)
@@ -43,17 +48,17 @@ def _wav():
             w.setframerate(SR)
             w.writeframes(body)
             w.close()
-            _data = buf.getvalue()
-        return _data
+            _cache[notes_key] = buf.getvalue()
+        return _cache[notes_key]
 
 
-def play():
-    """Играть сигнал в фоне. Тихо делает ничего, если звука нет или не Windows."""
+def _play(notes_key):
+    """Играть заданные ноты в фоне. Тихо делает ничего, если звука нет или не Windows."""
     if sys.platform != "win32":
         return
     try:
         import winsound
-        data = _wav()
+        data = _wav(notes_key)
 
         def _run():
             try:
@@ -64,3 +69,13 @@ def play():
         threading.Thread(target=_run, daemon=True).start()
     except Exception:
         pass
+
+
+def play():
+    """Успех: восходящий "дзинь-длин"."""
+    _play("ok")
+
+
+def error():
+    """Ошибка: нисходящий "бз-з"."""
+    _play("error")
