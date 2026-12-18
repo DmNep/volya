@@ -340,7 +340,7 @@ class Agent:
                     c.line("· reset context")
                     return "ok", summary
                 return "[error: reset needs a non-empty string argument `summary`]", None
-            if b["name"] == "powershell":
+            if b["name"] == tools.TOOL_NAME:
                 if isinstance(args.get("command"), str):
                     c.work("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
                 started = time.time()

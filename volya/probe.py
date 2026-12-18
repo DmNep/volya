@@ -1,12 +1,19 @@
 """Проверка подключённого сервера на деле: годится ли модель и движок для Volya. Команды модели не выполняются."""
 from __future__ import annotations
 
+import os
+
 from .backends import BackendError
 from .i18n import t
 from .tools import TOOLS
 
 SYSTEM = "You are testing an API connection. Follow the instruction exactly and briefly."
-COMMAND = "Write-Output 'проверка C:\\temp\\файл'"
+if os.name == "nt":
+    TOOL = "powershell"
+    COMMAND = "Write-Output 'проверка C:\\temp\\файл'"
+else:
+    TOOL = "bash"
+    COMMAND = "echo 'проверка /tmp/файл'"
 
 
 def _call(backend, messages, thoughts):
@@ -34,14 +41,14 @@ def run(backend, out):
     check(not r.estimated, t("probe.usage"), t("probe.tokens", tin=r.tokens_in, tout=r.tokens_out) if not r.estimated
           else t("probe.no_usage"))
 
-    ask = {"role": "user", "content": f"Call the powershell tool with exactly this command, unchanged: {COMMAND}"}
+    ask = {"role": "user", "content": f"Call the {TOOL} tool with exactly this command, unchanged: {COMMAND}"}
     try:
         r = _call(backend, [ask], thoughts)
     except BackendError as e:
         check(False, t("probe.call"), str(e)[:300])
         return False
     call = next((b for b in r.blocks if b["type"] == "tool_use"), None)
-    if not check(bool(call) and call["name"] == "powershell", t("probe.call"),
+    if not check(bool(call) and call["name"] == TOOL, t("probe.call"),
                  call["name"] if call else t("probe.answered_text")):
         return False
     got = call["input"].get("command")

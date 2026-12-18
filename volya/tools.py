@@ -1,18 +1,32 @@
 """Инструменты модели: powershell и reset. Больше инструментов нет и не будет."""
 from __future__ import annotations
 
+import os
 import time
 import uuid
 
-from . import config, winproc
+from . import config
+if os.name == "nt":
+    from . import winproc as runner
+else:
+    from . import proc as runner
+
+TOOL_NAME = "powershell" if os.name == "nt" else "bash"
 
 MAX_OUT = 20000  # символов вывода команды, которые видит модель
 
+if os.name == "nt":
+    _TOOL_DESC = ("Run a command in Windows PowerShell; returns output and exit code. Long output is cut and saved "
+                  "to a file (read it with Get-Content -Encoding UTF8). Use background=true for servers and other "
+                  "long-running processes: you get the pid and log path.")
+else:
+    _TOOL_DESC = ("Run a command in the user's login shell (bash/zsh via sh -lc); returns output and exit code. "
+                  "Long output is cut and saved to a file (read it with tail). Use background=true for servers and "
+                  "other long-running processes: you get the pid and log path.")
+
 TOOLS = [
-    {"name": "powershell",
-     "description": ("Run a command in Windows PowerShell; returns output and exit code. Long output is cut and saved "
-                     "to a file (read it with Get-Content -Encoding UTF8). Use background=true for servers and other "
-                     "long-running processes: you get the pid and log path."),
+    {"name": TOOL_NAME,
+     "description": _TOOL_DESC,
      "input_schema": {"type": "object", "properties": {
          "command": {"type": "string"},
          "timeout": {"type": "integer", "description": "seconds, default 120"},
@@ -51,8 +65,10 @@ def run_command(args, cwd=None):
         hint = f" (raw arguments: {raw})" if raw else ""
         return "[error: tool call needs a string argument `command`" + hint + "]"
     if args.get("background") is True:
-        return winproc.start_background(command, cwd=cwd)
+        return runner.start_background(command, cwd=cwd)
     timeout = args.get("timeout", 120)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         timeout = 120
-    return limit_output(winproc.run_powershell(command, timeout=timeout, cwd=cwd))
+    if os.name == "nt":
+        return limit_output(runner.run_powershell(command, timeout=timeout, cwd=cwd))
+    return limit_output(runner.run_shell(command, timeout=timeout, cwd=cwd))

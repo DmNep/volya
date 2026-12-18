@@ -119,7 +119,7 @@ class Linker:
 
 
 def get_title():
-    """Заголовок окна консоли ("" вне Windows или без консоли)."""
+    """Заголовок окна консоли; на POSIX заголовок не читается -> ""."""
     if os.name != "nt":
         return ""
     import ctypes
@@ -129,10 +129,18 @@ def get_title():
 
 
 def set_title(text):
-    """Подпись окна: видна в заголовке, на вкладке и на панели задач."""
-    if os.name == "nt" and text:
+    """Подпись окна: Windows - заголовок окна; POSIX - escape-последовательность OSC 0."""
+    if not text:
+        return
+    if os.name == "nt":
         import ctypes
         ctypes.windll.kernel32.SetConsoleTitleW(text)
+    else:
+        try:
+            sys.stdout.write(f"\x1b]0;{text}\a")
+            sys.stdout.flush()
+        except Exception:
+            pass
 
 
 def window_title(cwd):

@@ -584,6 +584,127 @@ class ConsoleReader:
         self.k32.WriteConsoleInputW(self.hin, recs, i, ct.byref(written))
 
 
+# --- консоль POSIX (Linux/macOS): termios raw + разбор escape-последовательностей ---
+
+class PosixReader:
+    """Чтение клавиш через termios (raw-режим) и разбор ANSI-последовательностей.
+
+    Даёт те же Key(vk, ch, state), что ConsoleReader на Windows: apply_key и render не знают об ОС.
+    """
+
+    _SEQ = {                       # последовательность -> vk
+        "\x1b[A": VK_UP, "\x1b[B": VK_DOWN, "\x1b[C": VK_RIGHT, "\x1b[D": VK_LEFT,
+        "\x1b[H": VK_HOME, "\x1b[F": VK_END, "\x1b[1~": VK_HOME, "\x1b[4~": VK_END,
+        "\x1b[7~": VK_HOME, "\x1b[8~": VK_END,
+        "\x1bOH": VK_HOME, "\x1bOF": VK_END,
+        "\x1b[3~": VK_DELETE,
+        "\x1b[Z": VK_TAB,         # Shift+Tab
+    }
+    _CSI_CTRL = {                  # \x1b[1;5D и прочие Ctrl+стрелки/Ctrl+буквы
+        "5A": VK_UP, "5B": VK_DOWN, "5C": VK_RIGHT, "5D": VK_LEFT,
+        "5H": VK_HOME, "5F": VK_END,
+    }
+
+    def __init__(self):
+        import termios
+        import tty
+        self._termios, self._tty = termios, tty
+        self._fd = sys.stdin.fileno()
+        self._saved = None
+        self._pending = b""
+
+    @classmethod
+    def available(cls):
+        if os.name == "nt" or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            return False
+        try:
+            import termios, tty  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+    def __enter__(self):
+        self._saved = self._termios.tcgetattr(self._fd)
+        self._tty.setraw(self._fd)
+        return self
+
+    def __exit__(self, *exc):
+        if self._saved is not None:
+            self._termios.tcsetattr(self._fd, self._termios.TCSADRAIN, self._saved)
+
+    def _read1(self):
+        return os.read(self._fd, 1)
+
+    def _read_seq(self, first):
+        """Дочитывает escape-последовательность после первого \x1b."""
+        seq = first
+        while True:
+            ch = self._read1()
+            if not ch:
+                break
+            seq += ch
+            if len(seq) > 1 and (seq[-1:] in b"~ABCDFHZ" or (seq.endswith(b";5") and len(seq) < 8)):
+                break
+            if seq[-1:] not in b";0123456789[":      # не продолжаем: что-то другое
+                break
+        return seq
+
+    def read_key(self):
+        raw = self._read1()
+        if not raw:
+            raise EOFError
+        if raw == b"\x1b":
+            seq = self._read_seq(raw)
+            if seq == b"\x1b":
+                return Key(VK_ESCAPE, "", 0)
+            vk = self._SEQ.get(seq.decode("utf-8", "replace"))
+            if vk:
+                state = SHIFT if seq == b"\x1b[Z" else 0
+                return Key(vk, "", state)
+            # Ctrl+последовательности вида \x1b[1;5C и \x1bOC-подобные не разбираем: игнор
+            return None
+        b = raw
+        while True:                                    # добираем UTF-8-символ целиком
+            try:
+                ch = b.decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                nxt = self._read1()
+                if not nxt:
+                    ch = b.decode("utf-8", "replace")
+                    break
+                b += nxt
+        if b == b"\r" or b == b"\n":
+            return Key(VK_RETURN, "\r", 0)
+        if b in (b"\x7f", b"\x08"):
+            return Key(VK_BACK, "", 0)
+        if b == b"\t":
+            return Key(VK_TAB, "\t", 0)
+        if b == b"\x03":
+            return Key(0, "\x03", 0)                  # Ctrl+C
+        if b == b"\x04":
+            return Key(0, "\x04", 0)                  # Ctrl+D
+        if b == b"\x01":
+            return Key(0, "\x01", 0)                  # Ctrl+A
+        if b == b"\x05":
+            return Key(0, "\x05", 0)                  # Ctrl+E
+        if b == b"\x0b":
+            return Key(0, "\x0b", 0)                  # Ctrl+K
+        if b == b"\x15":
+            return Key(0, "\x15", 0)                  # Ctrl+U
+        if b == b"\x17":
+            return Key(0, "\x17", 0)                  # Ctrl+W
+        if len(ch) == 1 and ch >= " ":
+            return Key(0, ch, 0)
+        return None
+
+    def has_pending_keydown(self):
+        """Есть ли ещё байты ввода (вставка буфера идёт пачкой)."""
+        import select
+        r, _, _ = select.select([self._fd], [], [], 0)
+        return bool(r) or bool(self._pending)
+
+
 def _terminal_cols():
     try:
         return os.get_terminal_size().columns
@@ -597,7 +718,12 @@ class Reader:
     def __init__(self, history_path=None, completer=None):
         self.history = History(history_path)
         self.completer = completer
-        self.console = ConsoleReader() if ConsoleReader.available() else None
+        if ConsoleReader.available():
+            self.console = ConsoleReader()
+        elif PosixReader.available():
+            self.console = PosixReader()
+        else:
+            self.console = None
 
     @property
     def rich(self):

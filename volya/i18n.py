@@ -41,13 +41,13 @@ def t(key, /, **values):
 STRINGS = {
     # --- запуск и командная строка ---
     "hint": ("""
-Volya needs a model. Pick either way and run volya again (lines are for PowerShell).
+Volya needs a model. Pick either way and run volya again (lines are for PowerShell)
 
 Local model, no key needed (LM Studio, Ollama, llama.cpp or any OpenAI-compatible server):
   $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # address of your server
 
 Anthropic cloud, needs an API key (platform.claude.com):
-  $env:ANTHROPIC_API_KEY = "sk-ant-..."
+  set ANTHROPIC_API_KEY=sk-ant-...
 
 These variables last for the current window. To avoid setting them every time, describe a backend in
 {path}
@@ -58,7 +58,7 @@ Volya нужна модель. Выберите любой путь и запу�
   $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # адрес вашего сервера
 
 Облако Anthropic, нужен ключ API (platform.claude.com):
-  $env:ANTHROPIC_API_KEY = "sk-ant-..."
+  set ANTHROPIC_API_KEY=sk-ant-...
 
 Переменные действуют в текущем окне. Чтобы не задавать их каждый раз, опишите бэкенд в
 {path}
@@ -76,8 +76,8 @@ Volya нужна модель. Выберите любой путь и запу�
     "session.none_such": ("no session {name!r} (list: {how})", "нет сессии {name!r} (список: {how})"),
     "session.no_saved": ("no saved sessions", "нет сохранённых сессий"),
     "session.row_count": ("{n:>4} msg.", "{n:>4} сообщ."),
-    "cli.description": ("Volya: a minimal coding agent for Windows with no restrictions.",
-                        "Volya: минимальный агент без запретов для Windows."),
+    "cli.description": ("Volya: a minimal coding agent for {platform} with no restrictions.",
+                        "Volya: минимальный агент без запретов для {platform}."),
     "cli.docs": ("Documentation: https://github.com/DmNep/volya#readme",
                  "Документация: https://github.com/DmNep/volya/blob/master/README.ru.md"),
     "cli.task": ("TASK", "ЗАДАЧА"),

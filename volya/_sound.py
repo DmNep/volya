@@ -53,8 +53,13 @@ def _wav(notes_key="ok"):
 
 
 def _play(notes_key):
-    """Играть заданные ноты в фоне. Тихо делает ничего, если звука нет или не Windows."""
+    """Играть заданные ноты в фоне. Не-Windows: короткий символ BEL (звук терминала), ошибки глотаем."""
     if sys.platform != "win32":
+        try:
+            sys.stdout.write("\a")
+            sys.stdout.flush()
+        except Exception:
+            pass
         return
     try:
         import winsound

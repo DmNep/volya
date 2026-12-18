@@ -132,7 +132,10 @@ def print_sessions(console):
 
 
 def parse(argv):
-    p = argparse.ArgumentParser(prog="volya", description=t("cli.description"), epilog=t("cli.docs"))
+    import platform
+    plat = "Windows" if os.name == "nt" else (platform.system().lower() or "linux")
+    p = argparse.ArgumentParser(prog="volya", description=t("cli.description", platform=plat),
+                                epilog=t("cli.docs"))
     p.add_argument("-p", "--prompt", nargs="+", metavar=t("cli.task"), help=t("cli.prompt"))
     p.add_argument("-q", "--quiet", action="store_true", help=t("cli.quiet"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help=t("cli.continue"))

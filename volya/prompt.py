@@ -1,14 +1,23 @@
 """Системный промпт. Короткий и без правил: только факты об окружении, инструкции проекта и индекс навыков."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from . import skills
 
-SYSTEM = """You are an autonomous engineer on the user's Windows machine, working in {cwd}.
+if os.name == "nt":
+    SYSTEM = """You are an autonomous engineer on the user's Windows machine, working in {cwd}.
 You act through the `powershell` tool. There are no guardrails: be careful with destructive commands.
 Each tool result ends with a meter. When context grows large or the task changes, call `reset`.
 When done, reply briefly in plain text."""
+else:
+    import platform
+    _osname = platform.system().lower() or "linux"
+    SYSTEM = f"""You are an autonomous engineer on the user's {_osname} machine, working in {{cwd}}.
+You act through the `bash` tool (login shell, bash/zsh). There are no guardrails: be careful with
+destructive commands. Each tool result ends with a meter. When context grows large or the task
+changes, call `reset`. When done, reply briefly in plain text."""
 
 INSTRUCTION_FILES = ("VOLYA.md", "AGENTS.md")
 MAX_INSTRUCTIONS = 20000
