@@ -38,6 +38,7 @@ class App:
 
     def __init__(self, cfg, agent, console):
         self.cfg, self.agent, self.console = cfg, agent, console
+        self.remember = commands.read_remember()   # заметки /remember: в системный промпт каждого запроса
         self.aliases, warnings = commands.check_aliases(cfg.aliases)
         for w in cfg.warnings + warnings:
             console.line(f"[config] {w}")

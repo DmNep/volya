@@ -48,6 +48,60 @@ class ResolveTests(unittest.TestCase):
         self.assertIn("ds", commands.candidates("d", {"ds": "model x"}))
 
 
+class RememberTests(Base):
+    def make_app(self, cwd):
+        Path(self.tmp.name, "config.toml").write_text("", encoding="utf-8")
+        old_cwd = os.getcwd()
+        os.chdir(cwd)
+        self.addCleanup(os.chdir, old_cwd)     # вернуть папку до очистки временной dir, иначе Windows не даст её удалить
+        return App(config.load(), self.openai_agent(), self.console)
+
+    def test_remember_save_show_and_clear(self):
+        proj = Path(self.tmp.name, "proj")
+        proj.mkdir()
+        app = self.make_app(str(proj))
+        commands.dispatch(app, "/remember всегда отвечай по-русски")
+        g = Path(self.tmp.name, "remember.md")
+        self.assertTrue(g.is_file())
+        self.assertIn("всегда отвечай по-русски", g.read_text(encoding="utf-8"))
+        self.assertIn("всегда отвечай по-русски", app.remember)
+        # дубликат не добавляется
+        commands.dispatch(app, "/remember всегда отвечай по-русски")
+        self.assertEqual(len(g.read_text(encoding="utf-8").splitlines()), 1)
+        # показ
+        commands.dispatch(app, "/remember")
+        self.assertIn("всегда отвечай по-русски", self.out.getvalue())
+        # очистка
+        commands.dispatch(app, "/remember -")
+        self.assertFalse(g.exists())
+        self.assertEqual(app.remember, "")
+
+    def test_project_remember_is_separate(self):
+        a, b = Path(self.tmp.name, "a"), Path(self.tmp.name, "b")
+        a.mkdir(); b.mkdir()
+        app = self.make_app(str(a))
+        commands.dispatch(app, "/remember @p только для проекта A")
+        pf = a / ".volya" / "remember.md"
+        self.assertTrue(pf.is_file())
+        self.assertIn("только для проекта A", commands.read_remember())
+        # из другой папки проектных заметок не видно, глобальных тоже нет
+        app2 = self.make_app(str(b))
+        self.assertEqual(commands.read_remember(), "")
+        # глобальные видно отовсюду
+        commands.dispatch(app2, "/remember общий факт")
+        self.assertIn("общий факт", commands.read_remember())
+
+    def test_remember_reaches_system_prompt(self):
+        proj = Path(self.tmp.name, "proj2")
+        proj.mkdir()
+        app = self.make_app(str(proj))
+        commands.dispatch(app, "/remember используй pytest")
+        from volya import prompt
+        built = prompt.build(str(proj), app.remember)
+        self.assertIn("используй pytest", built)
+        self.assertNotIn("используй pytest", prompt.build(str(proj)))
+
+
 class DispatchTests(Base):
     def make_app(self, toml=""):
         Path(self.tmp.name, "config.toml").write_text(toml, encoding="utf-8")

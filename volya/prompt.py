@@ -39,12 +39,14 @@ def project_instructions(cwd):
     return None, ""
 
 
-def build(cwd):
+def build(cwd, remember=""):
     parts = [SYSTEM.format(cwd=cwd)]
     name, text = project_instructions(cwd)
     if name:
         parts.append(f"Project instructions from {name} in the working directory (you may edit this file "
                      f"to keep notes for future sessions):\n{text}")
+    if remember and remember.strip():
+        parts.append("User reminders for this session (/remember); follow them:\n" + remember.strip())
     idx = skills.index(cwd)
     if idx:
         parts.append(idx)

@@ -317,6 +317,76 @@ def _undo(app, args):
         app.console.line(t("undo.request", text=" ".join(text.split())[:200]))
 
 
+REMEMBER_NAME = "remember.md"
+REMEMBER_MAX = 8000
+
+
+def remember_paths():
+    """Глобальные заметки (~/.volya/) и проектные (.volya/) в рабочей папке."""
+    g = config.home() / REMEMBER_NAME
+    return g, Path(os.getcwd()) / ".volya" / REMEMBER_NAME
+
+
+def read_remember():
+    """Всё, что помнит пользователь: глобальное + проектное. Пустая строка, если нечего показать."""
+    out = []
+    for path in remember_paths():
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if text:
+            out.append(text)
+    return "\n\n".join(out)
+
+
+@command("remember")
+def _remember(app, args):
+    """Память между сессиями: /remember [текст] - добавить; без текста - показать; -/-off - убрать."""
+    g, p = remember_paths()
+    arg = args.strip()
+    c = app.console
+    if arg.lower() in ("-", "off", "выключить", "удалить"):
+        for path in (p, g):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        app.remember = ""
+        c.line(t("remember.cleared"))
+        return
+    if not arg:
+        all_text = read_remember()
+        if not all_text:
+            c.line(t("remember.empty"))
+            return
+        c.line(t("remember.shown", n=len(all_text.splitlines())))
+        for line in all_text.splitlines():
+            c.line("  " + line)
+        c.line(t("remember.hint"))
+        return
+    target = p if arg.startswith("@p ") or arg.startswith("@п ") else g
+    if arg.startswith(("@p ", "@п ")):
+        arg = arg.split(" ", 1)[1].strip()
+    old = ""
+    try:
+        old = target.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        pass
+    if old and arg in old.splitlines():
+        c.line(t("remember.duplicate"))
+        return
+    text = f"{old}\n{arg}" if old else arg
+    if len(text) > REMEMBER_MAX:
+        c.line(t("remember.too_long", n=REMEMBER_MAX))
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text + "\n", encoding="utf-8")
+    app.remember = read_remember()
+    c.line(t("remember.saved", path=str(target), n=len(text)))
+    c.line(t("remember.hint"))
+
+
 @command("sound")
 def _sound_cmd(app, args):
     arg = args.strip().lower()

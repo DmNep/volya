@@ -276,7 +276,7 @@ class Agent:
         total = len(delays)
         while True:
             try:
-                reply = self.backend.stream(prompt.build(os.getcwd()),
+                reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", "")),
                                             self.messages if history is None else history, tools.TOOLS,
                                             on_text=c.text, on_thinking=c.thinking)
                 self.last_reply = reply
