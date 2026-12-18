@@ -71,6 +71,17 @@ class RememberTests(Base):
         # показ
         commands.dispatch(app, "/remember")
         self.assertIn("всегда отвечай по-русски", self.out.getvalue())
+        self.assertIn("глобальные", self.out.getvalue())
+        # показ одного файла
+        commands.dispatch(app, "/remember g")
+        self.assertIn("глобальные (1)", self.out.getvalue())
+        commands.dispatch(app, "/remember p")
+        self.assertIn("этого проекта (0)", self.out.getvalue())
+        # /remember -g убирает только глобальные
+        commands.dispatch(app, "/remember @p проектная")
+        commands.dispatch(app, "/remember -g")
+        self.assertFalse(g.exists())
+        self.assertIn("проектная", commands.read_remember())
         # очистка
         commands.dispatch(app, "/remember -")
         self.assertFalse(g.exists())

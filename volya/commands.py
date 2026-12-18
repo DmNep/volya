@@ -327,17 +327,21 @@ def remember_paths():
     return g, Path(os.getcwd()) / ".volya" / REMEMBER_NAME
 
 
+def read_lines(path):
+    """Строки файла заметок без пустых; [] если файла нет."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    return [ln.strip() for ln in text.splitlines() if ln.strip()]
+
+
 def read_remember():
-    """Всё, что помнит пользователь: глобальное + проектное, без повторяющихся строк."""
+    """Всё, что помнит пользователь: глобальное + проектное, без дублей."""
     seen, out = set(), []
     for path in remember_paths():
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for line in text.splitlines():
-            line = line.strip()
-            if line and line not in seen:
+        for line in read_lines(path):
+            if line not in seen:
                 seen.add(line)
                 out.append(line)
     return "\n".join(out)
@@ -345,11 +349,18 @@ def read_remember():
 
 @command("remember")
 def _remember(app, args):
-    """Память между сессиями: /remember [текст] - добавить; без текста - показать; -/-off - убрать."""
+    """Память между сессиями: /remember [текст] - добавить; /remember - показать всё;
+    /remember g|p - показать глобальные/проектные; -/-off[/g][/p] - убрать."""
     g, p = remember_paths()
     arg = args.strip()
     c = app.console
-    if arg.lower() in ("-", "off", "выключить", "удалить"):
+    low = arg.lower()
+    which = ""
+    if low in ("-", "off", "выключить", "удалить"):
+        which = "all"
+    elif low.lstrip("-") in ("g", "p") and low != "-":
+        which = low.lstrip("-")
+    if which == "all":
         for path in (p, g):
             try:
                 path.unlink()
@@ -358,35 +369,50 @@ def _remember(app, args):
         app.remember = ""
         c.line(t("remember.cleared"))
         return
+    if which == "g":
+        try:
+            g.unlink()
+        except OSError:
+            pass
+        app.remember = read_remember()
+        c.line(t("remember.cleared"))
+        return
+    if which == "p":
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        app.remember = read_remember()
+        c.line(t("remember.cleared"))
+        return
     if not arg:
-        all_text = read_remember()
-        if not all_text:
-            c.line(t("remember.empty"))
-            return
-        c.line(t("remember.shown", n=len(all_text.splitlines())))
-        for line in all_text.splitlines():
+        gl, pr = read_lines(g), read_lines(p)
+        shown = set()
+        c.line(t("remember.global_head", n=len(gl)))
+        for line in gl:
             c.line("  " + line)
+            shown.add(line)
+        c.line(t("remember.project_head", n=len(pr)))
+        for line in pr:
+            if line not in shown:
+                c.line("  " + line)
         c.line(t("remember.hint"))
         return
-    target = p if arg.startswith("@p ") or arg.startswith("@п ") else g
+    target = p if arg.startswith(("@p ", "@п ")) else g
     if arg.startswith(("@p ", "@п ")):
         arg = arg.split(" ", 1)[1].strip()
-    old = ""
-    try:
-        old = target.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        pass
     if arg in read_remember().splitlines():     # уже есть где-то: в этом файле или в другом
         c.line(t("remember.duplicate"))
         return
-    text = f"{old}\n{arg}" if old else arg
-    if len(text) > REMEMBER_MAX:
+    old = read_lines(target)
+    old.append(arg)
+    if len("\n".join(old)) > REMEMBER_MAX:
         c.line(t("remember.too_long", n=REMEMBER_MAX))
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text + "\n", encoding="utf-8")
+    target.write_text("\n".join(old) + "\n", encoding="utf-8")
     app.remember = read_remember()
-    c.line(t("remember.saved", path=str(target), n=len(text)))
+    c.line(t("remember.saved", path=str(target), n=len(arg)))
     c.line(t("remember.hint"))
 
 
