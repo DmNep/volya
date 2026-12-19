@@ -151,6 +151,10 @@ def parse(argv):
     p.add_argument("--undo", action="store_true", help=t("cli.undo"))
     p.add_argument("--autocompact", type=float, metavar=t("cli.share"),
                    help=t("cli.autocompact"))
+    p.add_argument("--trace-thinking", dest="trace_thinking", action="store_true",
+                   help=t("cli.trace_thinking"))
+    p.add_argument("--max-steps", dest="max_steps", type=int, metavar="N",
+                   help=t("cli.max_steps"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
     p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
@@ -266,6 +270,11 @@ def run_single(cfg, args, console, kept):
         kept["agent"] = agent
         agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
         agent.show_speed = cfg.speed
+        agent.trace_thinking = cfg.trace_thinking or args.trace_thinking
+        if args.max_steps is not None:
+            agent.max_steps = args.max_steps
+        elif cfg.max_steps:
+            agent.max_steps = cfg.max_steps
         if args.undo or cfg.undo:
             reason = Shadow.unsuitable(os.getcwd())
             if reason:

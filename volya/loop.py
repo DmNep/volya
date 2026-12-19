@@ -13,6 +13,7 @@ from .compact import COMPACT_PROMPT
 from .spin import busy
 from .shadow import Shadow, ShadowError, branch_of
 
+THINKING_TRACE_MAX = 20000          # предел размышлений в trace (chars)
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
 
 
@@ -37,6 +38,7 @@ class Agent:
         self._compact_asked = False
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
+        self.trace_thinking = False          # писать размышления модели в trace (--trace-thinking)
         self.last_reply = None
         self.show_speed = False           # speed = true: в счётчике скорость чтения и генерации
 
@@ -288,11 +290,15 @@ class Agent:
         delays = list(self.retry_delays)
         total = len(delays)
         while True:
+            thoughts = []
             try:
                 reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", "")),
                                             self.messages if history is None else history, tools.TOOLS,
-                                            on_text=c.text, on_thinking=c.thinking)
+                                            on_text=c.text,
+                                            on_thinking=lambda s: (thoughts.append(s), c.thinking(s)))
                 self.last_reply = reply
+                if thoughts and self.trace_thinking:
+                    self.trace("thinking", text=("".join(thoughts))[:THINKING_TRACE_MAX])
                 self.trace("model", backend=self.backend_name, model=getattr(self.backend, "model", ""),
                            tokens_in=reply.tokens_in, tokens_out=reply.tokens_out, estimated=reply.estimated,
                            seconds=round(reply.latency_s, 2), stop=reply.stop_reason,

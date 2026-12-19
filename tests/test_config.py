@@ -11,6 +11,17 @@ class ConfigTests(Base):
     def write(self, text):
         Path(self.tmp.name, "config.toml").write_text(text, encoding="utf-8")
 
+    def test_trace_thinking_and_max_steps(self):
+        c = config.load()
+        self.assertFalse(c.trace_thinking)
+        self.assertEqual(c.max_steps, 0)
+        self.write("trace_thinking = true\nmax_steps = 12\n")
+        c = config.load()
+        self.assertTrue(c.trace_thinking)
+        self.assertEqual(c.max_steps, 12)
+        self.write("max_steps = \u0430\u0431\u0432\n")     # мусор -> 0
+        self.assertEqual(config.load().max_steps, 0)
+
     def test_defaults_without_file(self):
         c = config.load()
         self.assertEqual(c.default, "anthropic")

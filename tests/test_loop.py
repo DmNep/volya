@@ -4,6 +4,7 @@ import sys
 import unittest
 from unittest import mock
 
+from volya import trace
 from volya.backends import BackendError, Reply
 from volya.loop import Agent
 from volya.session import Session
@@ -35,6 +36,34 @@ class LoopTests(Base):
         # вторая отправка содержит результат инструмента
         second = self.srv.requests[1][1]["messages"]
         self.assertEqual(second[-1]["content"][0]["type"], "tool_result")
+
+    def test_thinking_trace_is_off_by_default_and_on_with_flag(self):
+        self.srv.replies.append(fs.anthropic_text("ок", thinking="думаю горазда"))
+        a = self.anthropic_agent()
+        a.ask("hi")
+        path = trace.path_for(a.session.name)
+        self.assertTrue(path.exists())          # после первого вызова trace уже есть (даже без thinking)
+        kinds = [json.loads(x)["t"] for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+        self.assertNotIn("thinking", kinds)                  # по умолчанию не пишется
+        a.trace_thinking = True
+        self.srv.replies.append(fs.anthropic_text("ок", thinking="думаю горазда"))
+        a.ask("hi")
+        lines = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        think = [e for e in lines if e["t"] == "thinking"]
+        self.assertEqual(len(think), 1)
+        self.assertEqual(think[0]["text"], "думаю горазда")
+        self.assertIn("думаю горазда", self.out.getvalue())   # в консоль всё равно показывается
+
+    def test_max_steps_stops_the_turn(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"}), tid="t1"),
+                             fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo два"}), tid="t2"),
+                             fs.anthropic_text("не должно прийти")]
+        a = self.anthropic_agent()
+        a.max_steps = 2
+        a.ask("задача")
+        self.assertIn("[остановлено: 2", self.out.getvalue())
+        self.assertNotIn("не должно прийти", self.out.getvalue())
+        self.assertEqual(len(self.srv.requests), 2)          # третьяго вызова не было
 
     def test_session_saved_and_loadable(self):
         self.srv.replies.append(fs.anthropic_text("ok", tin=11, tout=3))

@@ -6,9 +6,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # --- построители событий --------------------------------------------------
 
-def anthropic_text(text, tin=10, tout=5, pieces=None):
-    ev = [{"type": "message_start", "message": {"usage": {"input_tokens": tin}}},
-          {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}]
+def anthropic_text(text, tin=10, tout=5, pieces=None, thinking=""):
+    ev = [{"type": "message_start", "message": {"usage": {"input_tokens": tin}}}]
+    if thinking:
+        ev += [{"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}},
+               {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": thinking}},
+               {"type": "content_block_stop", "index": 0}]
+    ev.append({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}})
     for p in pieces or [text]:
         ev.append({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}})
     ev += [{"type": "content_block_stop", "index": 0},

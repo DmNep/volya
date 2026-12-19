@@ -43,6 +43,8 @@ class Config:
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
     autocompact: float | None = 0.0    # доля окна для просьбы сделать reset (0 - выключено, None - авто)
     speed: bool = False            # в счётчике скорость чтения промпта и генерации
+    trace_thinking: bool = False   # писать размышления модели в trace
+    max_steps: int = 0             # предел обращений к модели за ход (0 - без предела)
     sound: bool = False           # звуковой сигнал после ответа модели ("дзинь-длин")
     profiles: dict = field(default_factory=dict)    # [profile."маска"]
 
@@ -115,6 +117,11 @@ def load(path: Path | None = None) -> Config:
     cfg.undo = bool(data.get("undo", False))
     cfg.speed = bool(data.get("speed", False))
     cfg.sound = bool(data.get("sound", False))
+    cfg.trace_thinking = bool(data.get("trace_thinking", False))
+    try:
+        cfg.max_steps = max(0, int(data.get("max_steps", 0) or 0))
+    except (TypeError, ValueError):
+        cfg.max_steps = 0
     if data.get("autocompact") is not None:
         try:
             cfg.autocompact = float(data["autocompact"] or 0)
