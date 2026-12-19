@@ -62,7 +62,7 @@ def _scan(directory, project):
         else:
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")[:4000]
+            text = path.read_text(encoding="utf-8-sig", errors="replace")[:4000]   # BOM ломает разбор шапки
         except OSError:
             continue
         name, desc = _describe(text)
