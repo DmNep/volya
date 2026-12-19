@@ -96,6 +96,27 @@ class RegTests(Base):
         out = subagents.run({"action": "start", "task": "t5"})
         self.assertIn("id=4", out)
 
+    def test_send_inbox_drain_once(self):
+        self._alive(True)
+        subagents.run({"action": "start", "task": "t"})
+        r = subagents.run({"action": "send", "id": "1", "text": "проверь ещё раз"})
+        self.assertIn("sent", r)
+        r = subagents.run({"action": "wait", "id": "1"})
+        self.assertIn("проверь ещё раз", r)            # сообщение доставлено
+        r = subagents.run({"action": "wait", "id": "1"})
+        self.assertNotIn("проверь ещё раз", r)         # прочитано один раз
+        self.assertNotIn("от главного", r)
+
+    def test_send_errors(self):
+        self._alive(True)
+        self.assertIn("non-empty", subagents.run({"action": "send", "id": "1", "text": "  "}))
+        subagents.run({"action": "start", "task": "t"})
+        self.assertIn("no subagent", subagents.run({"action": "send", "id": "9", "text": "x"}))
+        self.assertIn("longer than", subagents.run({"action": "send", "id": "1", "text": "x" * (subagents.MAX_MSG + 1)}))
+        self._alive(False)
+        subagents.run({"action": "list"})              # purge мёртвых
+        self.assertIn("no subagent", subagents.run({"action": "send", "id": "1", "text": "x"}))
+
     def test_name_taken(self):
         self._alive(True)
         subagents.run({"action": "start", "task": "t", "name": "имя"})
@@ -107,6 +128,7 @@ class RegTests(Base):
         h = subagents.run({"action": "help"})
         self.assertIn("start", h)
         self.assertIn("wait", h)
+        self.assertIn("send", h)
 
 
 class ToolTests(Base):
@@ -168,6 +190,7 @@ class LoopSubagentTests(Base):
             self.srv.replies += [
                 fs.anthropic_tool("subagent", json.dumps({"action": "start", "task": "проверка"})),
                 fs.anthropic_tool("subagent", json.dumps({"action": "wait", "id": "1"})),
+                fs.anthropic_tool("subagent", json.dumps({"action": "send", "id": "1", "text": "уточнение"})),
                 fs.anthropic_text("Готово"),
             ]
             self.assertTrue(a.ask("запусти субагента"))

@@ -21,6 +21,7 @@ MAX_LIVE = 3            # сколько субагентов живо одно�
 MAX_TASK = 16000        # предел длины задачи, символов
 TASK_FILE_MAX = 65536   # файл задачи больше - отказ
 TAIL_LINES = 30         # строк хвоста лога в wait
+MAX_MSG = 4000          # предел длины одного сообщения, символов
 
 HELP = """\
 subagent - run another volya as a background worker with its own session.
@@ -30,6 +31,8 @@ Actions:
          Start the task in the background. Returns [id=.. pid=.. log=.. ..] at once.
          The subagent gets only the task text and the VOLYA.md of its folder;
          it has no subagent tool of its own.
+  send   id=<n>  text="<message>"   Send a message to a running subagent's inbox;
+                                 the subagent sees it on its next wait/list output.
   wait   id=<n>         Wait for one subagent: progress of a running one, or the final
                         answer plus usage of a finished one.
   list                 Table of live subagents: id, state, running time, task.
@@ -42,6 +45,7 @@ Notes:
 - At most {max_live} subagents at once; the task is at most {max_task} characters.
 - A long task goes into a file; then task="Read <path> and do what it says."
 - wait on a running subagent shows its progress, not the answer; wait again later.
+- send lets the parent steer a running subagent; messages are read once and gone.
 - The final answer of a finished subagent: the last reply of its session.
 - The full log of the run: the log path given at start (tail it).
 - A subagent started for you cannot start subagents of its own.
@@ -161,6 +165,31 @@ def _session_usage(session_name):
     return usage or None
 
 
+def _inbox_path(entry):
+    return _dir() / f"{entry.get('session', '?')}.inbox"
+
+
+def _send(entry, text):
+    """Дописать сообщение в inbox субагента (по одному на строку). -> None."""
+    path = _inbox_path(entry)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
+def _drain_inbox(entry):
+    """Прочитать inbox целиком и удалить: список строк (пусто - файлов нет)."""
+    path = _inbox_path(entry)
+    try:
+        rows = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return [r for r in rows if r.strip()]
+
+
 def _quote(command):
     if os.name == "nt":
         # powershell -Command съедает парные кавычки; в пути python.exe пробелов нет
@@ -226,6 +255,25 @@ def start(args, cwd=None):
     return t("subagent.started", sid=sid, pid=popen.pid, log=log)
 
 
+def send(args):
+    """Сообщение в inbox живого субагента. Текст для модели."""
+    sid = str(args.get("id") or "").strip()
+    text = args.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return t("subagent.need_text")
+    text = text.strip()
+    if len(text) > MAX_MSG:
+        return t("subagent.text_too_long", n=MAX_MSG)
+    reg = _load()
+    entry = reg.get(sid) or next((e for e in reg.values() if isinstance(e, dict) and e.get("session") == sid), None)
+    if entry is None:
+        return t("subagent.no_such", id=sid or "?")
+    if not (entry.get("pid") and _alive(entry["pid"])):
+        return t("subagent.no_such", id=sid)      # мёртвым писать некуда
+    _send(entry, text)
+    return t("subagent.sent", sid=entry.get("id") or sid)
+
+
 def wait(args):
     """Ход одного субагента: прогресс живого или финальный ответ завершившегося."""
     sid = str(args.get("id") or "").strip()
@@ -238,13 +286,15 @@ def wait(args):
         return t("subagent.no_such", id=sid or "?")
     sid = entry.get("id") or sid
     started = entry.get("started") or 0
+    msgs = _drain_inbox(entry)
+    mail = t("subagent.inbox", msgs="\n".join(t("subagent.mail_from", text=m) for m in msgs)) if msgs else ""
     if entry.get("pid") and _alive(entry["pid"]):
-        return t("subagent.running", sid=sid, age=_age(time.time() - started),
-                 tail=_tail(entry.get("log", "")) or t("subagent.no_log"))
+        return mail + t("subagent.running", sid=sid, age=_age(time.time() - started),
+                        tail=_tail(entry.get("log", "")) or t("subagent.no_log"))
     usage = _session_usage(entry["session"])
     answer = _final_answer(entry["session"])
-    return t("subagent.finished", sid=sid, answer=answer or t("subagent.no_answer"),
-             usage=_fmt_usage(usage))
+    return mail + t("subagent.finished", sid=sid, answer=answer or t("subagent.no_answer"),
+                     usage=_fmt_usage(usage))
 
 
 def list_live():
@@ -273,6 +323,8 @@ def run(args, cwd=None):
     if action == "start":
         out = start(args, cwd=cwd)
         trace_write("subagents", "start", action="start", ok="pid=" in out, task=str(args.get("task", ""))[:200])
+    elif action == "send":
+        out = send(args)
     elif action == "wait":
         out = wait(args)
     elif action == "list":
