@@ -38,6 +38,7 @@ class Agent:
         self._compact_asked = False
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
+        self.tools = None                    # набор инструментов модели (None - tools.TOOLS); субагенту subagent не выдают
         self.trace_thinking = False          # писать размышления модели в trace (--trace-thinking)
         self.last_reply = None
         self.show_speed = False           # speed = true: в счётчике скорость чтения и генерации
@@ -293,7 +294,8 @@ class Agent:
             thoughts = []
             try:
                 reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", "")),
-                                            self.messages if history is None else history, tools.TOOLS,
+                                            self.messages if history is None else history,
+                                            self.tools if self.tools is not None else tools.TOOLS,
                                             on_text=c.text,
                                             on_thinking=lambda s: (thoughts.append(s), c.thinking(s)))
                 self.last_reply = reply
@@ -372,6 +374,14 @@ class Agent:
                 self.trace("tool", command=str(args.get("command"))[:2000], seconds=round(time.time() - started, 2),
                            exit=int(code.group(1)) if code else None, out_chars=len(out),
                            truncated="...[truncated " in out, background=args.get("background") is True)
+                c.line(out)
+                return out, None
+            if b["name"] == "subagent":
+                from . import subagents
+                c.line("$ subagent " + str(args.get("action", "")) + (": " + str(args.get("task", ""))[:80]
+                       if args.get("action") == "start" else ""))
+                out = subagents.run(args, cwd=os.getcwd())
+                self.trace("tool", command=f"subagent {args.get('action', '')}", out_chars=len(out))
                 c.line(out)
                 return out, None
             return f"[error: unknown tool {b['name']}]", None

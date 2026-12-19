@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, commands, config, probe, profiles
+from . import __version__, commands, config, probe, profiles, tools
 from .backends import BackendError, make
 from .commands import Quit
 from .i18n import t
@@ -155,6 +155,8 @@ def parse(argv):
                    help=t("cli.trace_thinking"))
     p.add_argument("--max-steps", dest="max_steps", type=int, metavar="N",
                    help=t("cli.max_steps"))
+    p.add_argument("--no-subagents", dest="no_subagents", action="store_true",
+                   help=t("cli.no_subagents"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
     p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
@@ -271,6 +273,8 @@ def run_single(cfg, args, console, kept):
         agent.autocompact = cfg.autocompact if args.autocompact is None else args.autocompact
         agent.show_speed = cfg.speed
         agent.trace_thinking = cfg.trace_thinking or args.trace_thinking
+        if args.no_subagents:
+            agent.tools = [x for x in tools.TOOLS if x["name"] != "subagent"]
         if args.max_steps is not None:
             agent.max_steps = args.max_steps
         elif cfg.max_steps:

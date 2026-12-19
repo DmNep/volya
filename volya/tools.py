@@ -37,6 +37,16 @@ TOOLS = [
                      "Write it in the user's language; copy names and paths exactly."),
      "input_schema": {"type": "object", "properties": {"summary": {"type": "string"}},
                       "required": ["summary"]}},
+    {"name": "subagent",
+     "description": ("Run another volya in the background with its own session: action=start with a task, "
+                     "wait for it with action=wait. For the full guide call subagent help."),
+     "input_schema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["start", "wait", "list", "help"]},
+         "task": {"type": "string", "description": "the task for a new subagent (start)"},
+         "id": {"type": "string", "description": "subagent id or session name (wait)"},
+         "cwd": {"type": "string", "description": "folder to work in (start)"},
+         "backend": {"type": "string", "description": "backend from config.toml (start)"}},
+         "required": ["action"]}},
 ]
 
 def limit_output(out, limit=MAX_OUT, save=True):
