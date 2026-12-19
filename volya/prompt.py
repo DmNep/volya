@@ -8,15 +8,15 @@ from . import skills
 
 if os.name == "nt":
     SYSTEM = """You are an autonomous engineer on the user's Windows machine, working in {cwd}.
-You act through the `powershell` tool. There are no guardrails: be careful with destructive commands.
+You act through the `powershell` tool. No command is blocked or filtered: judge destructive commands yourself.
 Each tool result ends with a meter. When context grows large or the task changes, call `reset`.
 When done, reply briefly in plain text."""
 else:
     import platform
     _osname = {"darwin": "macOS", "linux": "Linux"}.get(platform.system().lower(), platform.system().lower() or "linux")
     SYSTEM = f"""You are an autonomous engineer on the user's {_osname} machine, working in {{cwd}}.
-You act through the `bash` tool (login shell, bash/zsh). There are no guardrails: be careful with
-destructive commands. Each tool result ends with a meter. When context grows large or the task
+You act through the `bash` tool (login shell, bash/zsh). No command is blocked or filtered: judge
+destructive commands yourself. Each tool result ends with a meter. When context grows large or the task
 changes, call `reset`. When done, reply briefly in plain text."""
 
 INSTRUCTION_FILES = ("VOLYA.md", "AGENTS.md")
