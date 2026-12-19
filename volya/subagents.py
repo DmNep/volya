@@ -162,7 +162,12 @@ def _session_usage(session_name):
 
 
 def _quote(command):
-    return '"' + command.replace('"', '\\"') + '"' if os.name == "nt" else shlex.quote(command)
+    if os.name == "nt":
+        # powershell -Command съедает парные кавычки; в пути python.exe пробелов нет
+        if " " not in command:
+            return command
+        return chr(34) + command.replace(chr(34), chr(92) + chr(34)) + chr(34)
+    return shlex.quote(command)
 
 
 def _volya_command():
@@ -174,17 +179,20 @@ def _volya_command():
 def _spawn(task, cwd, backend, session_name):
     """Запуск volya отдельным процессом. -> (popen, log_path)."""
     log = _dir() / f"{session_name}.log"
-    extra = ["-b", backend] if backend else []
-    command = (f"{_volya_command()} -s {session_name} --no-subagents "
-               f"{' '.join(extra)} -q -p {_quote(task)}")
+    import sys
+    cmd = [sys.executable or "python", "-m", "volya", "-s", session_name,
+           "--no-subagents", "-q", "-p", task]
+    if backend:
+        cmd[5:5] = ["-b", backend]
     with open(log, "wb") as f:
         if os.name == "nt":
-            p = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
-                                 stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=cwd,
-                                 creationflags=0x08000000)      # CREATE_NO_WINDOW
+            p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, cwd=cwd,
+                                 creationflags=0x08000000)  # CREATE_NO_WINDOW
         else:
-            p = subprocess.Popen(["/bin/sh", "-lc", command], stdout=f, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, cwd=cwd, start_new_session=True)
+            p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT,
+                                 stdin=subprocess.DEVNULL, cwd=cwd,
+                                 start_new_session=True)
     return p, log
 
 
@@ -264,7 +272,7 @@ def run(args, cwd=None):
     action = str(args.get("action") or "help").strip().lower()
     if action == "start":
         out = start(args, cwd=cwd)
-        trace_write("subagents", "start", action="start", ok=not out.startswith("["), task=str(args.get("task", ""))[:200])
+        trace_write("subagents", "start", action="start", ok="pid=" in out, task=str(args.get("task", ""))[:200])
     elif action == "wait":
         out = wait(args)
     elif action == "list":
