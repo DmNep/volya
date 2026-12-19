@@ -13,7 +13,7 @@ Each tool result ends with a meter. When context grows large or the task changes
 When done, reply briefly in plain text."""
 else:
     import platform
-    _osname = platform.system().lower() or "linux"
+    _osname = {"darwin": "macOS", "linux": "Linux"}.get(platform.system().lower(), platform.system().lower() or "linux")
     SYSTEM = f"""You are an autonomous engineer on the user's {_osname} machine, working in {{cwd}}.
 You act through the `bash` tool (login shell, bash/zsh). There are no guardrails: be careful with
 destructive commands. Each tool result ends with a meter. When context grows large or the task
