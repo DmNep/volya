@@ -41,6 +41,8 @@ def run_shell(command, timeout=120, cwd=None):
     spin = busy()
     if spin:
         spin.__enter__()
+    if spin:
+        spin.freeze()
     try:
         try:
             data, _ = p.communicate(timeout=timeout)
@@ -58,6 +60,7 @@ def run_shell(command, timeout=120, cwd=None):
         return (out + f"\n[exit {p.returncode}]") if out else f"[exit {p.returncode}]"
     finally:
         if spin:
+            spin.unfreeze()
             spin.__exit__(None, None, None)
 
 

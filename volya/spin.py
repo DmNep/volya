@@ -72,6 +72,7 @@ class busy:
     def __init__(self, speed=0.15):
         self.speed = speed
         self._stop = threading.Event()
+        self._frozen = threading.Event()   # поставлен на паузу (идёт вывод)
         self._th = None
 
     def __enter__(self):
@@ -86,6 +87,9 @@ class busy:
         i = 0
         last = 0.0                             # мигание не каждый кадр: только пока окно скрыто/свёрнуто
         while not self._stop.is_set():
+            if self._frozen.is_set():          # идёт вывод: заголовок не трогаем
+                self._stop.wait(0.05)
+                continue
             if self._title:
                 _title_set(f"{self._title} {_frames[i % len(_frames)]}")
             if self._hwnd and time.monotonic() - last > 2.0:
@@ -97,6 +101,14 @@ class busy:
             _flash(self._hwnd, FLASHW_STOP)
         if self._title:
             _title_set(self._title)
+
+    def freeze(self):
+        """Заморозить заголовок: поток не трогает title, пока идёт вывод в консоль."""
+        self._frozen.set()
+
+    def unfreeze(self):
+        """Снять заморозку: спиннер снова оживает."""
+        self._frozen.clear()
 
     def __exit__(self, *exc):
         self._stop.set()
