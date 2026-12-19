@@ -253,6 +253,37 @@ class InteractiveSessionCommandsTests(CliBase):
         self.assertIn("новая сессия рабочая", out)
         self.assertIn("сообщ.", out)
 
+    def test_copy_puts_last_answer_in_clipboard(self):
+        self.srv.replies.append(fs.openai_text("ответ для буфера"))
+        code, out = self.main("-s", "копи", stdin="привет\n/copy\n/q\n")
+        self.assertEqual(code, 0)
+        if os.name != "nt":
+            self.assertIn("не удалось", out)          # без Windows буфера нет - сообщение, не падение
+            return
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalLock.argtypes = [ctypes.c_void_p]
+        k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        u.GetClipboardData.restype = ctypes.c_void_p
+        u.GetClipboardData.argtypes = [ctypes.c_uint]
+        self.assertTrue(u.OpenClipboard(None))
+        try:
+            data = u.GetClipboardData(13)             # CF_UNICODETEXT
+            self.assertTrue(data)
+            text = ctypes.wstring_at(k.GlobalLock(data))
+            k.GlobalUnlock(data)
+        finally:
+            u.CloseClipboard()
+        self.assertEqual(text, "ответ для буфера")
+        self.assertIn("скопировано", out)
+
+    def test_copy_without_answer_says_nothing(self):
+        code, out = self.main("-s", "пустой", stdin="/copy\n/q\n")
+        self.assertEqual(code, 0)
+        self.assertIn("нечего копировать", out)
+
     def test_banner_names_the_session(self):
         code, out = self.main("-s", "моя", stdin="/q\n")
         self.assertIn("сессия моя", out.splitlines()[0])

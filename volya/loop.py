@@ -173,6 +173,19 @@ class Agent:
         self.save()
         return entry["text"], created, changed
 
+    def last_answer(self):
+        """Текст последнего ответа модели (text-блоки); пустая строка, если ход был только инструментами."""
+        for m in reversed(self.messages):
+            if m["role"] != "assistant":
+                continue
+            c = m["content"]
+            if isinstance(c, str):
+                return c
+            if isinstance(c, list):
+                return "\n\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
+            return ""
+        return ""
+
     def rename_session(self, raw):
         """Переименовать текущую сессию. -> (старое имя, новое)."""
         from .session import clean_name

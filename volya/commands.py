@@ -12,7 +12,7 @@ from . import __version__, config, skills
 from .i18n import t
 
 REGISTRY = {}       # имя -> (функция, краткое описание)
-BUILTIN_ALIASES = {"exit": "quit", "q": "quit", "h": "help", "?": "help"}
+BUILTIN_ALIASES = {"exit": "quit", "q": "quit", "h": "help", "?": "help", "co": "compact"}
 NAME_RE = re.compile(r"^[\w?-]+$")
 
 
@@ -302,6 +302,51 @@ def _fork(app, args):
         app.console.error(t("error", error=e))
         return
     app.console.line(t("session.forked", name=child.name, n=len(app.agent.messages)))
+
+
+def copy_clipboard(text):
+    """Положить текст в буфер обмена. Windows: ctypes, без зависимостей. Иначе - None (не вышло)."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        k = ctypes.windll.kernel32
+        for fn in (k.GlobalAlloc, k.GlobalLock, k.GlobalUnlock):
+            fn.restype = ctypes.c_void_p
+        k.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        k.GlobalLock.argtypes = [ctypes.c_void_p]
+        k.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        if not u.OpenClipboard(None):
+            return False
+        try:
+            u.EmptyClipboard()
+            data = text.encode("utf-16-le") + b"\0\0"
+            h = k.GlobalAlloc(0x0042, len(data))         # GMEM_MOVEABLE
+            if not h:
+                return False
+            ptr = k.GlobalLock(h)
+            ctypes.memmove(ptr, data, len(data))
+            k.GlobalUnlock(h)
+            u.SetClipboardData.restype = ctypes.c_void_p
+            u.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+            return bool(u.SetClipboardData(13, h))      # CF_UNICODETEXT
+        finally:
+            u.CloseClipboard()
+    except Exception:
+        return False
+
+
+@command("copy")
+def _copy(app, args):
+    text = app.agent.last_answer()
+    if not text.strip():
+        app.console.line(t("copy.nothing"))
+        return
+    if copy_clipboard(text):
+        app.console.line(t("copy.done", n=len(text)))
+    else:
+        app.console.error(t("copy.failed"))
 
 
 @command("undo")
