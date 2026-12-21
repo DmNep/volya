@@ -22,8 +22,21 @@ _SECRET_PATTERNS = [
     (_re.compile(r"://([^:/\s]+):(\S+)@"), r"://\1:***@"),
 ]
 
+_REDACT = True
+
+
+def redact_enabled(on=None):
+    """Флаг маскировки паролей: без аргумента - показать, с True/False - задать."""
+    global _REDACT
+    if on is not None:
+        _REDACT = bool(on)
+    return _REDACT
+
+
 def redact(s):
     """Заменить известные формы паролей на *** (только для показа)."""
+    if not _REDACT:
+        return s
     for pat, repl in _SECRET_PATTERNS:
         s = pat.sub(repl, s)
     return s

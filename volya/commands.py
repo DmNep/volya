@@ -143,6 +143,21 @@ def _help(app, args):
     c.line(t("help.keys"))
 
 
+@command("redact")
+def _redact_cmd(app, args):
+    from . import ui
+    a = args.strip().lower()
+    if a in ("on", "yes", "1", "вкл"):
+        ui.redact_enabled(True)
+    elif a in ("off", "no", "0", "выкл"):
+        ui.redact_enabled(False)
+    elif a:
+        app.console.line(t("cmd.redact.usage"))
+        return
+    state = t("cmd.redact.on") if ui.redact_enabled() else t("cmd.redact.off")
+    app.console.line(state)
+
+
 @command("version")
 def _version(app, args):
     app.console.line(f"volya {__version__}")
