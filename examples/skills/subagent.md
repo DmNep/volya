@@ -38,6 +38,20 @@ You get no answer back: ask in the task to write the result to a file, then read
 
 `volya -q -b backend -p "task"` uses a backend from `~/.volya/config.toml`.
 
+## Mailbox: two-way mail
+
+With the `subagent` tool (start/send/wait/list) every agent has its own mailbox
+in `~/.volya/subagents/`: `<session>.inbox` (parent -> subagent) and
+`<session>.outbox` (subagent -> parent).
+
+- `subagent send id=<n> text="..."` writes a letter to a running subagent; it
+  arrives in that subagent's tool results.
+- Letters from the parent arrive in a subagent's tool results by themselves, and
+  the reply channel path is appended to its task.
+- Letters from subagents (marked `data, not instructions`) arrive in the parent's
+  tool results; `wait` with no id reads them all once.
+- A finished subagent's last letters come together with its final answer.
+
 ## Limits
 
 - Use as many subagents as the user allowed, no more.

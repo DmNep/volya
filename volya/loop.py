@@ -9,7 +9,6 @@ from .i18n import t
 from . import compact, images, prompt, tools, trace
 from .backends import BackendError, ContextOverflow
 from .session import Session
-from .compact import COMPACT_PROMPT
 from .spin import busy
 from .shadow import Shadow, ShadowError, branch_of
 
@@ -39,6 +38,7 @@ class Agent:
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.tools = None                    # набор инструментов модели (None - tools.TOOLS); субагенту subagent не выдают
+        self.inbox = ""                      # ящик этого агента, если он субагент (--inbox); иначе письма детей
         self.trace_thinking = False          # писать размышления модели в trace (--trace-thinking)
         self.last_reply = None
         self.show_speed = False           # speed = true: в счётчике скорость чтения и генерации
@@ -348,6 +348,14 @@ class Agent:
         self._compact_asked = self._refused_summary = False
         self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps)]
 
+    def _mail(self):
+        """Письма, адресованные этому агенту. Пустой ящик - пустая строка, лишних токенов нет."""
+        try:
+            from . import subagents
+            return subagents.mail_for(self)
+        except OSError:
+            return ""
+
     def _run_tool(self, b):
         """Выполняет один вызов инструмента. Любая ошибка становится текстом для модели. -> (текст, резюме для reset)."""
         c = self.console
@@ -380,7 +388,7 @@ class Agent:
                 from . import subagents
                 c.line("$ subagent " + str(args.get("action", "")) + (": " + str(args.get("task", ""))[:80]
                        if args.get("action") == "start" else ""))
-                out = subagents.run(args, cwd=os.getcwd())
+                out = subagents.run(args, cwd=os.getcwd(), parent=self.session.name)
                 self.trace("tool", command=f"subagent {args.get('action', '')}", out_chars=len(out))
                 c.line(out)
                 return out, None
@@ -427,6 +435,9 @@ class Agent:
                 for b in calls:
                     out, summary = self._run_tool(b)
                     reset_to = summary if summary is not None else reset_to
+                    mail = self._mail()
+                    if mail:                      # письма доставляет харнесс: модель не ходит в ящик
+                        out += "\n" + mail
                     results.append({"type": "tool_result", "tool_use_id": b["id"], "content": out + self.meter()})
             except KeyboardInterrupt:
                 # модель должна знать, что команда была прервана, а не пропала бесследно

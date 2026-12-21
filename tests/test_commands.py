@@ -112,7 +112,8 @@ class RememberTests(Base):
         self.assertEqual(commands.read_remember().splitlines(), ["одно и то же"])
         # сохранение повтора в проектный файл отклоняется
         commands.dispatch(app, "/remember @p одно и то же")
-        self.assertFalse(pf := (proj / ".volya" / "remember.md").exists() and pf.read_text(encoding="utf-8").count("одно и то же") > 1)
+        pf = proj / ".volya" / "remember.md"      # проектного файла нет либо в нём одна строка, не две
+        self.assertFalse(pf.exists() and pf.read_text(encoding="utf-8").count("одно и то же") > 1)
 
     def test_remember_reaches_system_prompt(self):
         proj = Path(self.tmp.name, "proj2")

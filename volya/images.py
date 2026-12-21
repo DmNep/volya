@@ -18,15 +18,20 @@ _QUOTED = re.compile(rf'"([^"\r\n]+?\.(?:{_EXT}))"', re.IGNORECASE)
 _BARE = re.compile(
     rf'(?<![\w"])([A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\)*[^\\/:*?"<>|\s\r\n]+\.(?:{_EXT}))',
     re.IGNORECASE)
+# POSIX: путь без кавычек (/tmp/кадр.png, ./shot.png). Windows-шаблон выше на Linux не срабатывает.
+_BARE_POSIX = re.compile(
+    rf'(?<![\w"])((?:\.{{1,2}}|~)?(?:/[^\s:*?"<>|\r\n]+)+\.(?:{_EXT}))',
+    re.IGNORECASE)
 _MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
          "gif": "image/gif", "bmp": "image/bmp", "webp": "image/webp"}
 
 
 def _paths(text):
-    hits = [(m.start(), m.group(1)) for rx in (_QUOTED, _BARE) for m in rx.finditer(text)]
+    bare = _BARE_POSIX if os.name != "nt" else _BARE
+    hits = [(m.start(), m.group(1)) for rx in (_QUOTED, bare) for m in rx.finditer(text)]
     out, seen = [], set()
     for _, path in sorted(hits):
-        key = os.path.normcase(path)
+        key = os.path.normcase(os.path.expanduser(path))
         if key not in seen:
             seen.add(key)
             out.append(path)

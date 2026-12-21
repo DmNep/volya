@@ -85,3 +85,18 @@ class LinkTests(unittest.TestCase):
             text = out.getvalue()
             self.assertEqual(visible(text), "смотри " + src + "\n")
             self.assertEqual("file:///" in text, expect)
+
+class SoundTests(unittest.TestCase):
+    """Сигналы: оба WAV-буфера собираются (у ошибки была необъявленная пауза)."""
+
+    def test_both_signals_render_to_wav(self):
+        from volya import _sound
+        for key in ("ok", "error"):
+            data = _sound._wav(key)
+            self.assertGreater(len(data), 1000, key)
+            self.assertTrue(data.startswith(b"RIFF"), key)
+        self.assertNotEqual(_sound._wav("ok"), _sound._wav("error"))
+
+
+if __name__ == "__main__":
+    unittest.main()

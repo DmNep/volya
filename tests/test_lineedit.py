@@ -304,6 +304,35 @@ class GhostKeyTests(unittest.TestCase):
         self.assertEqual(ed.buf.text, "/help ")
 
 
+class PosixReaderTests(unittest.TestCase):
+    """Разбор escape-последовательностей POSIX: Ctrl+стрелка и чужеродные последовательности."""
+
+    class Fake(le.PosixReader):
+        def __init__(self, data):
+            self.data, self._fd = list(data), 0
+
+        def _read1(self):
+            return self.data.pop(0) if self.data else b""
+
+    def key(self, data):
+        reader = self.Fake(data)
+        key = reader.read_key()
+        while key is None:                    # Reader.read пропускает такие нажатия
+            key = reader.read_key()
+        return key
+
+    def test_ctrl_arrows_become_ctrl_keys(self):
+        self.assertEqual(self.key([b"\x1b", b"[", b"1", b";", b"5", b"C", b"\r"]), Key(VK_RIGHT, "", CTRL))
+        self.assertEqual(self.key([b"\x1b", b"[", b"1", b";", b"5", b"D", b"\r"]), Key(VK_LEFT, "", CTRL))
+
+    def test_plain_sequences_still_work(self):
+        self.assertEqual(self.key([b"\x1b", b"[", b"B", b"\r"]), Key(VK_DOWN, "", 0))
+        self.assertEqual(self.key([b"\x1b", b"[", b"3", b"~", b"\r"]), Key(0x2E, "", 0))
+
+    def test_unknown_sequence_is_skipped_not_crashing(self):
+        self.assertEqual(self.key([b"\x1b", b"[", b"1", b";", b"2", b"C", b"x", b"\r"]).ch, "x")
+
+
 class OfferTests(unittest.TestCase):
     def test_last_action_is_the_offer(self):
         text = "План из трёх шагов готов.\nНачать с первого пункта."

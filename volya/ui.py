@@ -132,7 +132,6 @@ def _console_window():
     import ctypes
     from ctypes import wintypes
     k32 = ctypes.windll.kernel32
-    user32 = ctypes.windll.user32
     k32.FreeConsole.restype = wintypes.BOOL
     k32.AttachConsole.restype = wintypes.BOOL
     k32.GetConsoleWindow.restype = wintypes.HWND

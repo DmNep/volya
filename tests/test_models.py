@@ -80,6 +80,13 @@ top_k = 5
                         '[profile."fake*"]\nprice = [1, 1]\n')
         self.assertEqual(build_agent(cfg, "s", None, self.console, mock.Mock()).price, (9.0, 9.0))
 
+    def test_bad_profile_price_and_context_are_ignored_not_crashing(self):
+        cfg = self.toml(f'[backend.s]\nkind = "openai"\nbase_url = "{self.srv.url}/v1"\n'
+                        '[profile."fake*"]\nprice = "1,2"\ncontext = "abc"\n')
+        self.assertEqual(len(cfg.warnings), 2)
+        agent = build_agent(cfg, "s", None, self.console, mock.Mock())   # раньше ValueError из profiles.apply
+        self.assertEqual((agent.price, agent.context_max), ((0.0, 0.0), 0))
+
     def test_unknown_profile_field_warns(self):
         cfg = self.toml('[profile."x*"]\nmax_tokns = 5\n')
         self.assertIn("max_tokns", cfg.warnings[0])

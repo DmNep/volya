@@ -35,11 +35,10 @@ def _tone(freq, ms, vol=_VOL):
 
 
 def _wav(notes_key="ok"):
-    global _data
     notes = _NOTES if notes_key == "ok" else _ERR_NOTES
     with _lock:
         if notes_key not in _cache:
-            body = b"".join(b"\x00\x00" * int(SR * gap / 1000) if f == 0 else _tone(f, ms)
+            body = b"".join(b"\x00\x00" * int(SR * ms / 1000) if f == 0 else _tone(f, ms)
                             for f, ms in notes)
             buf = BytesIO()
             w = wave.open(buf, "w")

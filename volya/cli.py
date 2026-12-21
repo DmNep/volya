@@ -157,6 +157,7 @@ def parse(argv):
                    help=t("cli.max_steps"))
     p.add_argument("--no-subagents", dest="no_subagents", action="store_true",
                    help=t("cli.no_subagents"))
+    p.add_argument("--inbox", metavar="MAILBOX", help=t("cli.inbox"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
     p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
@@ -226,7 +227,7 @@ def run_queue(cfg, args, console, kept):
     code = 0
     for i, task in enumerate(tasks, 1):
         console.line(t("queue.item", i=i, n=len(tasks), text=task[:80]))
-        args.prompt = task.split()
+        args.task_text = task                 # текст как в файле: split() съел бы пробелы и переводы строк
         rc = run_single(cfg, args, console, kept)
         if rc:
             code = rc
@@ -275,6 +276,8 @@ def run_single(cfg, args, console, kept):
         agent.trace_thinking = cfg.trace_thinking or args.trace_thinking
         if args.no_subagents:
             agent.tools = [x for x in tools.TOOLS if x["name"] != "subagent"]
+        if getattr(args, "inbox", None):
+            agent.inbox = args.inbox            # субагент: сюда родитель пишет, отсюда читаем (--inbox)
         if args.max_steps is not None:
             agent.max_steps = args.max_steps
         elif cfg.max_steps:
@@ -301,8 +304,10 @@ def run_single(cfg, args, console, kept):
         app.sound = cfg.sound or args.sound
         app.banner()
 
-        if args.prompt:
-            task = sys.stdin.read().lstrip("﻿") if args.prompt == ["-"] else " ".join(args.prompt)
+        if args.prompt or getattr(args, "task_text", None):
+            task = getattr(args, "task_text", None)
+            if task is None:
+                task = sys.stdin.read().lstrip("﻿") if args.prompt == ["-"] else " ".join(args.prompt)
             if not task.strip():
                 console.line(t("cli.empty_task"))
                 return 2

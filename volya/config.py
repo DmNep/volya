@@ -57,6 +57,13 @@ def _price(value, fallback=(0.0, 0.0)):
         return fallback
 
 
+def _int(value, fallback=0):
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return fallback
+
+
 def _env_price():
     raw = os.environ.get("VOLYA_PRICE", "")
     if not raw:
@@ -88,10 +95,14 @@ def load(path: Path | None = None) -> Config:
         if kind not in ("anthropic", "openai"):
             cfg.warnings.append(t("config.kind", name=name, kind=kind))
             continue
+        raw_context = spec.get("context")
+        context = _int(raw_context, 0) if raw_context is not None else 0
+        if raw_context is not None and not context and raw_context != 0:
+            cfg.warnings.append(t("config.context_type", name=name, value=repr(raw_context)))
         cfg.backends[name] = BackendSpec(
             name=name, kind=kind, model=spec.get("model", ""), base_url=spec.get("base_url", ""),
             api_key=spec.get("api_key", ""), api_key_env=spec.get("api_key_env", ""),
-            price=_price(spec.get("price"), env_price), context=int(spec.get("context", 0) or 0),
+            price=_price(spec.get("price"), env_price), context=context,
             overrides={k: spec[k] for k in profiles.KEYS if k in spec})
     # встроенные бэкенды, если не переопределены
     cfg.backends.setdefault("anthropic", BackendSpec(
@@ -102,7 +113,7 @@ def load(path: Path | None = None) -> Config:
         cfg.backends["local"] = BackendSpec(
             "local", "openai", model=os.environ.get("VOLYA_MODEL", ""), base_url=env_url,
             api_key=os.environ.get("VOLYA_API_KEY", ""), price=env_price,
-            context=int(os.environ.get("VOLYA_CONTEXT", 0) or 0))
+            context=_int(os.environ.get("VOLYA_CONTEXT"), 0))
         cfg.default = "local"
     else:
         cfg.default = data.get("default") or "anthropic"
@@ -113,7 +124,14 @@ def load(path: Path | None = None) -> Config:
         unknown = sorted(set(values) - set(profiles.KEYS) - {"price", "context"})
         if unknown:
             cfg.warnings.append(t("config.profile", mask=mask, names=', '.join(unknown)))
-        cfg.profiles[mask] = {k: v for k, v in values.items() if k not in unknown}
+        kept = {k: v for k, v in values.items() if k not in unknown}
+        if "price" in kept and profiles.pair(kept["price"]) is None:
+            cfg.warnings.append(t("config.profile_price", mask=mask))
+            kept.pop("price")
+        if "context" in kept and not profiles.positive(kept["context"]):
+            cfg.warnings.append(t("config.profile_context", mask=mask))
+            kept.pop("context")
+        cfg.profiles[mask] = kept
     cfg.undo = bool(data.get("undo", False))
     cfg.speed = bool(data.get("speed", False))
     cfg.sound = bool(data.get("sound", False))

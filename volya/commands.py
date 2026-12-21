@@ -304,12 +304,17 @@ def _fork(app, args):
     app.console.line(t("session.forked", name=child.name, n=len(app.agent.messages)))
 
 
-def copy_clipboard(text):
-    """Положить текст в буфер обмена. Windows: ctypes, без зависимостей. Иначе - None (не вышло)."""
+def copy_clipboard(text, tries=5):
+    """Положить текст в буфер обмена. Windows: ctypes, без зависимостей. Иначе - False (не вышло).
+
+    Буфер бывает занят другим процессом (или самим тестом): OpenClipboard тогда отдаёт False,
+    поэтому несколько коротких попыток, а не одна.
+    """
     if os.name != "nt":
         return False
     try:
         import ctypes
+        import time
         u = ctypes.windll.user32
         k = ctypes.windll.kernel32
         for fn in (k.GlobalAlloc, k.GlobalLock, k.GlobalUnlock):
@@ -317,7 +322,13 @@ def copy_clipboard(text):
         k.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
         k.GlobalLock.argtypes = [ctypes.c_void_p]
         k.GlobalUnlock.argtypes = [ctypes.c_void_p]
-        if not u.OpenClipboard(None):
+        opened = False
+        for attempt in range(max(1, tries)):
+            if u.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.05 * (attempt + 1))
+        if not opened:
             return False
         try:
             u.EmptyClipboard()
@@ -481,7 +492,7 @@ def _sound_cmd(app, args):
 
 @command("compact")
 def _compact(app, args):
-    from .loop import COMPACT_PROMPT
+    from .compact import COMPACT_PROMPT
     before = len(app.agent.messages)
     app.agent.ask(COMPACT_PROMPT)
     app.console.line(app.agent.meter())

@@ -61,6 +61,19 @@ ds = "model strata"
         self.assertEqual(len(c.warnings), 2)
         self.assertEqual(c.default, "anthropic")
 
+    def test_bad_context_and_profile_values_give_warnings_not_errors(self):
+        self.write('[backend.lok]\nkind = "openai"\nbase_url = "http://127.0.0.1:1/v1"\ncontext = "abc"\n'
+                   '[profile."gpt*"]\nprice = "1,2"\ncontext = "abc"\n')
+        c = config.load()                              # мусор в конфиге не должен ронять запуск
+        self.assertEqual(c.backends["lok"].context, 0)
+        self.assertEqual(c.profiles["gpt*"], {})
+        self.assertTrue(any("context" in w for w in c.warnings))
+        self.assertTrue(any("price" in w for w in c.warnings))
+        # цена и окно в профиле остаются, если они верные
+        self.write('[profile."gpt*"]\nprice = [1, 2]\ncontext = 32768\n')
+        c = config.load()
+        self.assertEqual(c.profiles["gpt*"], {"price": [1, 2], "context": 32768})
+
     def test_broken_toml(self):
         self.write("this is = = not toml")
         c = config.load()

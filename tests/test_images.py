@@ -53,6 +53,15 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(len(got), 1)
             self.assertEqual(skipped, [b])
 
+    def test_bare_paths_are_found_on_the_current_platform(self):
+        with tempfile.TemporaryDirectory() as d:
+            png = _png(d, "shot.png")
+            got, _ = images.plan(f"смотри {png}")            # путь без кавычек
+            self.assertEqual(len(got), 1)
+        # POSIX-шаблон ловит пути без кавычек и на Windows-машине (он нужен Linux/macOS)
+        self.assertEqual(images._BARE_POSIX.findall("смотри /tmp/shot.png и ./a/b.jpg"),
+                         ["/tmp/shot.png", "./a/b.jpg"])
+
     def test_vision_off_sends_the_path_as_text(self):
         with tempfile.TemporaryDirectory() as d:
             png = _png(d, "a.png")

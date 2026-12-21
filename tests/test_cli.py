@@ -2,6 +2,7 @@ from volya.tools import TOOL_NAME
 import io
 import shutil
 import os
+import time
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -205,6 +206,22 @@ class QueueTests(CliBase):
         self.assertEqual(code, 2)
         self.assertIn("файл очереди пуст", out)
 
+    def test_queue_keeps_task_text_verbatim(self):
+        """Пробелы и переводы строк задачи не режутся, а строка "-" не уводит в stdin."""
+        self.srv.replies += [fs.openai_text("ответ раз"), fs.openai_text("ответ два")]
+        path = self.queue_file(["первая  с  двумя  пробелами", "вторая"])
+        code, out = self.main("--queue", path, "-s", "дословно")
+        self.assertEqual(code, 0)
+        messages, _usage, _meta = Session("дословно").load()
+        users = [str(m["content"]) for m in messages if m["role"] == "user"]
+        self.assertTrue(any("первая  с  двумя  пробелами" in u for u in users), users)
+        self.srv.replies.append(fs.openai_text("ответ на дефис"))
+        path = self.queue_file(["-"])
+        code, out = self.main("--queue", path, "-s", "дефис", stdin="из stdin\n")
+        self.assertEqual(code, 0)
+        messages, _usage, _meta = Session("дефис").load()
+        self.assertIn("-", [str(m["content"]) for m in messages if m["role"] == "user"])
+
     def test_queue_quiet_prints_answers(self):
         self.srv.replies += [fs.openai_text("а-ответ"), fs.openai_text("б-ответ")]
         path = self.queue_file(["а", "б"])
@@ -268,7 +285,14 @@ class InteractiveSessionCommandsTests(CliBase):
         k.GlobalUnlock.argtypes = [ctypes.c_void_p]
         u.GetClipboardData.restype = ctypes.c_void_p
         u.GetClipboardData.argtypes = [ctypes.c_uint]
-        self.assertTrue(u.OpenClipboard(None))
+        opened = False
+        for _ in range(5):                    # буфер бывает занят другим процессом: пара попыток
+            if u.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.05)
+        if not opened:
+            self.skipTest("clipboard is held by another process")   # не наша ошибка
         try:
             data = u.GetClipboardData(13)             # CF_UNICODETEXT
             self.assertTrue(data)

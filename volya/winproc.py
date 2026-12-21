@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import ctypes
 import itertools
-import os
 import subprocess
 import time
 import uuid

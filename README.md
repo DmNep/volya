@@ -27,7 +27,7 @@ Write-up, in Russian: [Volya on Habr](https://habr.com/ru/articles/1119372/).
 
 ## How it works
 
-- **One tool: `powershell` / `bash`.** The command runs in the current folder. On timeout or Ctrl+C the whole process tree is killed (Job Object on Windows, process group on Linux and macOS). Output longer than 20,000 characters is truncated and the full text is saved to `~/.volya/out/`. Servers and long processes use `background=true`: a separate process with its log in `~/.volya/jobs/`.
+- **One working tool: `powershell` / `bash`.** The command runs in the current folder. On timeout or Ctrl+C the whole process tree is killed (Job Object on Windows, process group on Linux and macOS). Output longer than 20,000 characters is truncated and the full text is saved to `~/.volya/out/`. Servers and long processes use `background=true`: a separate process with its log in `~/.volya/jobs/`.
 - **`reset(summary)`.** The model replaces the whole history with its own summary when the context has grown or the task has changed.
 - **A counter in every result.** `[context N tok | total in/out | $ | Ns]` shows the model its context size, tokens, cost and time.
 - **Streaming** (SSE) for both backends; thinking of local models is dimmed. Temporary network and server failures are retried, a cut-off reply never enters the history.
@@ -95,21 +95,25 @@ A command can be shortened to an unambiguous prefix (`/mod`) or aliased in `conf
 
 ## Subagents and multi-agent work
 
-There is no special mechanism: the model has its shell tool, so it can start another Volya. Just say so:
+The model has a `subagent` tool: it starts another Volya in the background with its own session. Just say so:
 
-> Split the work from the SDD and give it to subagents, two at most. Start them with volya -q -p, timeout 3600.
+> Split the work from the SDD and give it to subagents, two at most.
 
 | How | Command | When |
 | --- | --- | --- |
-| Wait for the answer | `volya -q -p "task"` | short subtasks |
+| The `subagent` tool | `start` / `send` / `wait` / `list` / `help` | the usual way: the answer comes into a tool result |
+| Wait for the answer | `volya -q -p "task"` | short subtasks without the tool |
 | In the background | the same with `background=true`, output goes to a log | several at once |
 | In a Windows Terminal tab | `wt -w 0 new-tab --title fox --suppressApplicationTitle powershell -NoExit -Command "volya -s fox -p 'task'"` | you want to watch and continue the conversation |
+
+**Mail is two-way: every agent has its own mailbox.** Mailboxes live in `~/.volya/subagents/`: `<session>.inbox` (parent -> subagent) and `<session>.outbox` (subagent -> parent). A letter is one line; the encoding is detected by BOM when reading (PowerShell 5.1 writes UTF-16, 7 writes UTF-8, `Set-Content` writes cp1251). Delivery is done by the harness: after every tool call it checks the addressee's mailbox and appends letters to that tool result. An empty mailbox adds no tokens at all. Letters from a subagent are marked as data, not instructions. `subagent send id=N text="..."` writes to a running subagent (refused for a dead one, no file created), `subagent wait` without `id` drains your own mailbox. The last letters of a finished subagent come together with its final answer.
 
 **Orchestration** is the same thing with another model: a strong one plans and hands out work, cheaper ones do it. Describe the backends in `config.toml` and name them: "start workers as `volya -q -b qwen -p`".
 
 Keep in mind:
 
-- A subagent knows only the task it was given and the `VOLYA.md` of its folder.
+- A subagent knows only the task it was given (plus the reply-channel line the harness appends) and the `VOLYA.md` of its folder.
+- The `subagent` tool is off inside a subagent (`--no-subagents`): subagents do not nest. It writes to its `outbox` through its own shell, and parent mail shows up in its command results without reading any file.
 - `volya -p` prints thinking and commands as well as the answer, and all of it lands in the parent's context. With `-q` only the final answer is printed (on failure, the error), so the parent gets just the result.
 - A long task with quotes and line breaks is better passed through the pipe: `Get-Content task.md -Raw -Encoding UTF8 | volya -q -p -` (PowerShell 5.1 distorts such text in an argument).
 - A command lives 120 seconds by default, so name a timeout.
@@ -143,7 +147,7 @@ The model will not choose this on its own, so tell it. One sentence in the `VOLY
 Edit files with Python, not PowerShell cmdlets: pipe a script to `python -X utf8 -` from a here-string (@'...'@), read and write with the file's own encoding and `newline=""`, and assert the number of replacements.
 ```
 
-On Qwen4, four tasks with CRLF, BOM and cp1251 files, three runs each: plain `powershell` got 8 of 12 right, the same with this sentence 11 of 12. A separate `python` tool and the example skill [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) gave the same 11 of 12, but cost more tokens or code, so Volya stays with two tools. The sample is small: treat it as a direction, not a proof.
+On Qwen4, four tasks with CRLF, BOM and cp1251 files, three runs each: plain `powershell` got 8 of 12 right, the same with this sentence 11 of 12. A separate `python` tool and the example skill [windows-tools.md](https://github.com/DmNep/volya/blob/master/examples/skills/windows-tools.md) gave the same 11 of 12, but cost more tokens or code, so Volya stays with two tools (`powershell` and `reset`), plus `subagent` for background workers since 0.7.14. The sample is small: treat it as a direction, not a proof.
 
 ## Models and engines
 

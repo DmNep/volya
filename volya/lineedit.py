@@ -643,7 +643,7 @@ class PosixReader:
             if not ch:
                 break
             seq += ch
-            if len(seq) > 1 and (seq[-1:] in b"~ABCDFHZ" or (seq.endswith(b";5") and len(seq) < 8)):
+            if len(seq) > 1 and seq[-1:] in b"~ABCDFHZ":     # финальный символ CSI
                 break
             if seq[-1:] not in b";0123456789[":      # не продолжаем: что-то другое
                 break
@@ -661,8 +661,13 @@ class PosixReader:
             if vk:
                 state = SHIFT if seq == b"\x1b[Z" else 0
                 return Key(vk, "", state)
-            # Ctrl+последовательности вида \x1b[1;5C и \x1bOC-подобные не разбираем: игнор
-            return None
+            if seq.startswith(b"\x1b[") and seq[-1:] in b"ABCDFH":    # \x1b[1;5C = Ctrl+right
+                parts = seq[2:-1].decode("utf-8", "replace").split(";")
+                vk = self._CSI_CTRL.get((parts[-1] if len(parts) > 1 else "5") + seq[-1:].decode())
+                # "1;5C" -> параметр 5 + финальный C = "5C" (Ctrl+right)
+                if vk:
+                    return Key(vk, "", CTRL)
+            return None                     # прочее (\x1bOC и т.п.): Reader.read сам пропускает None
         b = raw
         while True:                                    # добираем UTF-8-символ целиком
             try:
@@ -742,6 +747,8 @@ class Reader:
             out.flush()
             while True:
                 key = con.read_key()
+                if key is None:                       # клавиша без смысла для редактора (F1, Ctrl+Shift+...)
+                    continue
                 paste = con.has_pending_keydown()
                 action = apply_key(ed, key, paste)
                 if action == SUBMIT:

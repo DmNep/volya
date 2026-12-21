@@ -41,6 +41,23 @@ def family(model):
     return "default", {}
 
 
+def pair(value):
+    """Цена из профиля: пара неотрицательных чисел либо None (мусор в конфиге не должен ронять запуск)."""
+    try:
+        in_, out = (float(x) for x in value)
+    except (TypeError, ValueError):
+        return None
+    return (in_, out) if in_ >= 0 and out >= 0 else None
+
+
+def positive(value):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
 def resolve(model, user_profiles=None, backend=None):
     """-> (семейство, настройки). user_profiles: {маска: {поле: значение}}, backend: {поле: значение}."""
     fam, over = family(model)
@@ -65,9 +82,9 @@ def apply(obj, spec, cfg):
     for mask, p in cfg.profiles.items():
         if fnmatch(short_name(obj.model), mask.lower()) or fnmatch((obj.model or "").lower(), mask.lower()):
             if "price" in p and price == (0.0, 0.0):
-                price = tuple(float(x) for x in p["price"])
+                price = pair(p["price"]) or price
             if "context" in p and not context:
-                context = int(p["context"])
+                context = positive(p["context"]) or context
     if context:
         obj.context = context
     return fam, price
