@@ -10,6 +10,25 @@ import os
 import sys
 from urllib.parse import quote
 
+import re as _re
+
+# Пароли и токены на экране: что под паттерном - показываем ***. Только для терминала,
+# текст для модели не трогаем. Голые слова (echo Пароль) не ловим: эвристика давала бы
+# ложные срабатывания; ловим явные формы: key=value, sshpass -p, Bearer, user:pass@host.
+_SECRET_PATTERNS = [
+    (_re.compile(r"(?i)\b(password|passwd|pwd|pass|token|secret|api[_-]?key|apikey)\b(\s*[=:]\s*)(\S+)"), r"\1\2***"),
+    (_re.compile(r"(sshpass\s+-p\s+)(\S+)"), r"\1***"),
+    (_re.compile(r"(Bearer\s+)(\S+)"), r"\1***"),
+    (_re.compile(r"://([^:/\s]+):(\S+)@"), r"://\1:***@"),
+]
+
+def redact(s):
+    """Заменить известные формы паролей на *** (только для показа)."""
+    for pat, repl in _SECRET_PATTERNS:
+        s = pat.sub(repl, s)
+    return s
+
+
 DIM = "\033[2m"     # размышления: тот же цвет, только тише
 GRAY = "\033[90m"    # запуск команды: серый, как подсказка в пустой строке
 RED = "\033[31m"     # ошибки: тусклый красный
@@ -268,6 +287,7 @@ class Console:
         self._thinking = self._open = False
 
     def line(self, s=""):
+        s = redact(s)
         if self.color:
             tail = self._links.flush()
             if tail:
@@ -293,7 +313,7 @@ class Console:
         tail = self._links.flush()
         if tail:
             self.write(tail)
-        self.write(GRAY + linkify(s)[0] + RESET + "\n")
+        self.write(GRAY + linkify(redact(s))[0] + RESET + "\n")
 
     def result(self, out):
         """Вывод команды: сам текст, а [exit N] — отдельной серой строкой, чтобы не сливался."""
