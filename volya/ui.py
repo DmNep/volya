@@ -309,6 +309,7 @@ class Console:
         if tail:
             self.write(tail)
         if self.color:
-            self.write(GRAY + f"[exit {m.group(1)}]" + RESET + "\n")
+            self.write(GRAY + f"[exit {m.group(1)}]" + RESET + "\n\n")
         else:
             self.line(f"[exit {m.group(1)}]")
+            self.line()
