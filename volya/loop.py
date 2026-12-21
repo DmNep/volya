@@ -382,7 +382,7 @@ class Agent:
                 self.trace("tool", command=str(args.get("command"))[:2000], seconds=round(time.time() - started, 2),
                            exit=int(code.group(1)) if code else None, out_chars=len(out),
                            truncated="...[truncated " in out, background=args.get("background") is True)
-                c.line(out)
+                c.result(out)
                 return out, None
             if b["name"] == "subagent":
                 from . import subagents

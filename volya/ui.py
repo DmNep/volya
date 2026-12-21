@@ -294,3 +294,21 @@ class Console:
         if tail:
             self.write(tail)
         self.write(GRAY + linkify(s)[0] + RESET + "\n")
+
+    def result(self, out):
+        """Вывод команды: сам текст, а [exit N] — отдельной серой строкой, чтобы не сливался."""
+        import re as _re
+        m = _re.search(r"\n?\[exit (-?\d+)\]\s*$", out or "")
+        if not m:
+            self.line(out)
+            return
+        body = (out or "")[:m.start()]
+        if body.strip():
+            self.line(body)
+        tail = self._links.flush()
+        if tail:
+            self.write(tail)
+        if self.color:
+            self.write(GRAY + f"[exit {m.group(1)}]" + RESET + "\n")
+        else:
+            self.line(f"[exit {m.group(1)}]")
