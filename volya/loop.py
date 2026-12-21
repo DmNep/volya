@@ -368,11 +368,15 @@ class Agent:
                     if broken and not self._refused_summary:      # отказываем один раз, пока история цела
                         self._refused_summary = True
                         c.line(t("turn.damaged", words=', '.join(broken)))
-                        return ("[error: reset refused, the summary has damaged words: " + ", ".join(broken)
-                                + ". Take the exact words from the history or files and call reset again.]"), None
+                        out = ("[error: reset refused, the summary has damaged words: " + ", ".join(broken)
+                               + ". Take the exact words from the history or files and call reset again.]")
+                        c.error(out)
+                        return out, None
                     c.line("· reset context")
                     return "ok", summary
-                return "[error: reset needs a non-empty string argument `summary`]", None
+                out = "[error: reset needs a non-empty string argument `summary`]"
+                c.error(out)
+                return out, None
             if b["name"] == tools.TOOL_NAME:
                 if isinstance(args.get("command"), str):
                     c.work("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
@@ -382,7 +386,10 @@ class Agent:
                 self.trace("tool", command=str(args.get("command"))[:2000], seconds=round(time.time() - started, 2),
                            exit=int(code.group(1)) if code else None, out_chars=len(out),
                            truncated="...[truncated " in out, background=args.get("background") is True)
-                c.result(out)
+                if out.startswith("[error"):
+                    c.error(out)          # сбой находится глазом в прокрутке
+                else:
+                    c.result(out)
                 return out, None
             if b["name"] == "subagent":
                 from . import subagents
@@ -390,11 +397,15 @@ class Agent:
                        if args.get("action") == "start" else ""))
                 out = subagents.run(args, cwd=os.getcwd(), parent=self.session.name)
                 self.trace("tool", command=f"subagent {args.get('action', '')}", out_chars=len(out))
-                c.line(out)
+                (c.error if out.startswith("[error") else c.line)(out)
                 return out, None
-            return f"[error: unknown tool {b['name']}]", None
+            out = f"[error: unknown tool {b['name']}]"
+            c.error(out)
+            return out, None
         except Exception as e:  # noqa: BLE001  инструмент не должен ронять агента
-            return f"[error: {type(e).__name__}: {e}]", None
+            out = f"[error: {type(e).__name__}: {e}]"
+            c.error(out)
+            return out, None
 
     def _turn(self):
         c = self.console
