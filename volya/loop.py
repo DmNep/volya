@@ -39,8 +39,8 @@ class Agent:
         self._save_failed = False
         self._compact_asked = False
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
-        self.has_input = None                 # функция: есть ли в консоли нажатие (тогда клавиша останавливает работу)
-        self._halt = threading.Event()        # клавиша нажата: остановить стрим модели и её команду
+        self.has_enter = None                 # функция: пользователь отправил реплику (Enter в консоли)
+        self._halt = threading.Event()        # Enter нажат: остановить стрим модели и её команду
         self._watch_stop = threading.Event()  # сторож ввода закончил работу
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.tools = None                    # набор инструментов модели (None - tools.TOOLS); субагенту subagent не выдают
@@ -257,7 +257,7 @@ class Agent:
                 self.console.line(line)
         self._halt.clear()
         self._watch_stop.clear()
-        watcher = threading.Thread(target=self._watch_keys, daemon=True) if self.has_input else None
+        watcher = threading.Thread(target=self._watch_keys, daemon=True) if self.has_enter else None
         if watcher is not None:
             watcher.start()
         spin = busy()          # крутиться в заголовке, пока идёт весь ход: запрос к модели и её команды
@@ -364,9 +364,13 @@ class Agent:
         self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps, notes)]
 
     def _watch_keys(self):
-        """Пока идёт ход: нажатая клавиша останавливает модель и её команду (ход при этом не обрывается)."""
+        """Пока идёт ход: набранная реплика с Enter останавливает модель и её команду (ход не обрывается).
+
+        Пока пользователь только печатает (или думает), модель работает дальше: вскидывается
+        она лишь тогда, когда реплика отправлена.
+        """
         while not self._watch_stop.is_set():
-            if self.has_input is not None and self.has_input():
+            if self.has_enter is not None and self.has_enter():
                 self._halt.set()
             time.sleep(0.05)
 

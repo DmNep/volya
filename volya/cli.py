@@ -186,13 +186,13 @@ NOTE_IDLE = 8.0     # пустое приглашение заметки жив�
 def make_poll_note(reader, console):
     """Функция для агента: реплика, которую пользователь набрал по ходу работы, либо "".
 
-    Клавиша в очереди консоли - гасим текущую строку, читаем заметку тем же редактором,
-    подтверждаем доставку. Пусто и тишина (NOTE_IDLE секунд) или пустой Enter - "" без
-    единой строки; начатый текст ждёт Enter сколько угодно. Ctrl+C в приглашении прерывает
-    ход целиком (KeyboardInterrupt).
+    Enter в очереди консоли (реплика набрана и отправлена) - гасим текущую строку, читаем
+    её тем же редактором, подтверждаем доставку. Пусто и тишина (NOTE_IDLE секунд) или
+    пустой Enter - "" без единой строки; начатый текст ждёт Enter сколько угодно. Ctrl+C
+    в приглашении прерывает ход целиком (KeyboardInterrupt).
     """
     def poll_note():
-        if not (reader.console and reader.console.has_pending_keydown()):
+        if not (reader.console and reader.console.has_pending_enter()):
             return ""
         console.end()
         try:
@@ -514,7 +514,7 @@ def interact(app):
     reader = Reader(config.home() / "history", app.complete)
 
     agent.poll_note = make_poll_note(reader, console)
-    agent.has_input = reader.console.has_pending_keydown if reader.console else None   # клавиша останавливает работу
+    agent.has_enter = reader.console.has_pending_enter if reader.console else None   # Enter останавливает работу
     while True:
         title = window_title(os.getcwd())        # папка могла смениться, запущенная программа - перебить подпись
         if not get_title().endswith(DONE_MARK):  # квадратик "готово" не стирать: он живёт до следующей задачи

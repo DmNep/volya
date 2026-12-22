@@ -235,6 +235,9 @@ class NotePromptTests(Base):
         def has_pending_keydown(self):
             return self.pending
 
+        def has_pending_enter(self):
+            return self.pending
+
     class FakeReader:
         def __init__(self, text="", pending=True, boom=None):
             self.console = NotePromptTests.FakeConsole(pending)

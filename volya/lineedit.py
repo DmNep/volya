@@ -573,6 +573,22 @@ class ConsoleReader:
             self._queue.extend([key] * (max(repeat, 1) - 1))
             return key
 
+    def has_pending_enter(self):
+        """В очереди есть Enter: пользователь дописал реплику и отправил её."""
+        if self._queue:
+            return any(k.vk == VK_RETURN or k.ch in ("\r", "\n") for k in self._queue)
+        ct = self.ct
+        arr, n = (self.RECORD * 64)(), ct.c_ulong()
+        if not self.k32.PeekConsoleInputW(self.hin, arr, 64, ct.byref(n)):
+            return False
+        for i in range(n.value):
+            ev = arr[i]
+            if ev.EventType != self.KEY_EVENT or not ev.Event.Key.bKeyDown:
+                continue
+            if ev.Event.Key.wVirtualKeyCode == VK_RETURN or ev.Event.Key.uChar in ("\r", "\n"):
+                return True
+        return False
+
     def has_pending_keydown(self):
         """Есть ли в очереди нажатие, которое стоит считать вводом (модификаторы не в счёт)."""
         if self._queue:
@@ -738,6 +754,10 @@ class PosixReader:
         import select
         r, _, _ = select.select([self._fd], [], [], 0)
         return bool(r) or bool(self._pending)
+
+    def has_pending_enter(self):
+        """В строчном режиме ввод приходит только по Enter: есть байты - реплика отправлена."""
+        return self.has_pending_keydown()
 
 
 def _terminal_cols():

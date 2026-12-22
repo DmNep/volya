@@ -259,9 +259,9 @@ class KeyStopTests(Base):
         self.assertIn("за три дня", sent)
         self.assertIn(loop.RESUMED, sent)
 
-    def test_key_watcher_sets_halt_when_input_appears(self):
+    def test_enter_watcher_sets_halt_when_the_note_is_sent(self):
         a = self.anthropic_agent()
-        a.has_input = lambda: True
+        a.has_enter = lambda: True
         a._halt.clear()
         a._watch_stop.clear()
         watcher = threading.Thread(target=a._watch_keys, daemon=True)
