@@ -114,10 +114,13 @@ class FakeServer:
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.end_headers()
-                for ev in reply:
-                    self.wfile.write(b"event: x\ndata: " + json.dumps(ev).encode() + b"\n\n")
-                if "chat/completions" in self.path:
-                    self.wfile.write(b"data: [DONE]\n\n")
+                try:
+                    for ev in reply:
+                        self.wfile.write(b"event: x\ndata: " + json.dumps(ev).encode() + b"\n\n")
+                    if "chat/completions" in self.path:
+                        self.wfile.write(b"data: [DONE]\n\n")
+                except (ConnectionResetError, BrokenPipeError):
+                    pass                     # клиент оборвал поток (нажата клавиша) - это нормально
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"

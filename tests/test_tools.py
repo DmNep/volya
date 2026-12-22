@@ -7,6 +7,16 @@ from volya import tools, winproc
 WIN = sys.platform == "win32"
 
 
+class CancelTests(unittest.TestCase):
+    @unittest.skipUnless(WIN, "нужен PowerShell")
+    def test_cancelled_command_is_killed_quickly(self):
+        import time
+        started = time.monotonic()
+        out = tools.run_command({"command": "Start-Sleep -Seconds 30"}, cancel=lambda: True)
+        self.assertLess(time.monotonic() - started, 10)      # не досыпает свои 30 секунд
+        self.assertIn("[interrupted by user]", out)
+
+
 class LimitTests(unittest.TestCase):
     def test_short_unchanged(self):
         self.assertEqual(tools.limit_output("abc", 10, save=False), "abc")

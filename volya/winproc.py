@@ -73,8 +73,11 @@ def _new_job(popen):
     return job
 
 
-def run_powershell(command, timeout=120, cwd=None, exe="powershell"):
-    """Возвращает вывод (stdout и stderr вместе) и строку [exit N] либо сообщение о таймауте."""
+def run_powershell(command, timeout=120, cwd=None, exe="powershell", cancel=None):
+    """Возвращает вывод (stdout и stderr вместе) и строку [exit N] либо сообщение о таймауте.
+
+    cancel() -> True: пользователь нажал клавишу - дерево процессов убивается, отдаём что успело выйти.
+    """
     try:
         p = subprocess.Popen([exe, "-NoProfile", "-NonInteractive", "-Command", PREFIX + command],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=cwd)
@@ -87,14 +90,25 @@ def run_powershell(command, timeout=120, cwd=None, exe="powershell"):
     if spin:
         spin.freeze()
     try:
+        deadline = time.monotonic() + timeout
         try:
-            data, _ = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            kill_tree(p, job)
-            data, _ = p.communicate()
-            data = data.decode("utf-8", "replace").rstrip("\r\n")
-            msg = f"[timeout after {timeout}s, command and its child processes killed]"
-            return data + "\n" + msg if data else msg
+            while True:
+                left = deadline - time.monotonic()
+                try:
+                    data, _ = p.communicate(timeout=min(0.2, max(left, 0.01)))
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancel is not None and cancel():
+                        kill_tree(p, job)
+                        data, _ = p.communicate()
+                        data = data.decode("utf-8", "replace").rstrip("\r\n")
+                        return data + "\n[interrupted by user]" if data else "[interrupted by user]"
+                    if left <= 0:
+                        kill_tree(p, job)
+                        data, _ = p.communicate()
+                        data = data.decode("utf-8", "replace").rstrip("\r\n")
+                        msg = f"[timeout after {timeout}s, command and its child processes killed]"
+                        return data + "\n" + msg if data else msg
         except BaseException:           # Ctrl+C и прочее: не оставляем процессы-сироты
             kill_tree(p, job)
             p.communicate()

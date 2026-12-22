@@ -259,6 +259,43 @@ class EstimatedSpeedTests(Base):
         self.assertTrue(r.tps_estimated)
 
 
+class CancelTests(Base):
+    """Нажатие клавиши: stream отдаёт что успело прийти и не считает это обрывом потока."""
+
+    def test_openai_cancel_mid_stream_keeps_the_text_so_far(self):
+        self.srv.replies.append(fs.openai_text("раз два три"))
+        calls = {"n": 0}
+
+        def cancel():
+            calls["n"] += 1
+            return calls["n"] >= 3
+
+        r = OpenAIBackend(self.srv.url + "/v1", "fake-model").stream(
+            "s", [{"role": "user", "content": "hi"}], TOOLS, cancel=cancel)
+        self.assertTrue(r.interrupted)
+        self.assertEqual([b["type"] for b in r.blocks], ["text"])
+        self.assertEqual(r.blocks[0]["text"], "раз два три")
+
+    def test_openai_cancel_before_any_chunk_is_not_a_cut_stream(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        r = OpenAIBackend(self.srv.url + "/v1", "m").stream("s", [], TOOLS, cancel=lambda: True)
+        self.assertTrue(r.interrupted)
+        self.assertEqual(r.blocks, [])
+
+    def test_anthropic_cancel_drops_a_half_written_tool_call(self):
+        self.srv.replies.append(fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "Get-Date"})))
+        calls = {"n": 0}
+
+        def cancel():
+            calls["n"] += 1
+            return calls["n"] >= 4
+
+        be = AnthropicBackend("fake-model", "secret", self.srv.url)
+        r = be.stream("s", [{"role": "user", "content": "hi"}], TOOLS, cancel=cancel)
+        self.assertTrue(r.interrupted)
+        self.assertEqual(r.blocks, [])                # недописанный вызов инструмента не отдаём
+
+
 class ParseArgsTests(unittest.TestCase):
     def test_safe_repairs(self):
         from volya.backends.base import parse_args

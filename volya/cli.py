@@ -184,12 +184,12 @@ NOTE_IDLE = 8.0     # пустое приглашение заметки жив�
 
 
 def make_poll_note(reader, console):
-    """Функция для агента: заметка пользователя, набранная во время хода, либо "".
+    """Функция для агента: реплика, которую пользователь набрал по ходу работы, либо "".
 
     Клавиша в очереди консоли - гасим текущую строку, читаем заметку тем же редактором,
-    подтверждаем доставку. Мисклик обходится дёшево: пока ничего не набрано, приглашение
-    исчезает само через NOTE_IDLE секунд, и ход идёт дальше молча; начатый текст ждёт
-    сколько угодно. Пустая строка или Ctrl+C - заметки нет, ход не прерывается.
+    подтверждаем доставку. Пусто и тишина (NOTE_IDLE секунд) или пустой Enter - "" без
+    единой строки; начатый текст ждёт Enter сколько угодно. Ctrl+C в приглашении прерывает
+    ход целиком (KeyboardInterrupt).
     """
     def poll_note():
         if not (reader.console and reader.console.has_pending_keydown()):
@@ -198,13 +198,11 @@ def make_poll_note(reader, console):
         try:
             note = read_message(reader, t("note.prompt"), idle=NOTE_IDLE)
         except (EOFError, KeyboardInterrupt):
-            console.line(t("note.cancelled"))
-            return ""
+            raise KeyboardInterrupt from None
         if note is None:
             return ""                         # пусто и тишина: приглашение исчезло, ничего не было
         note = note.strip()
         if not note:
-            console.line(t("note.cancelled"))
             return ""
         console.line(t("note.sent", text=_short(note)))
         return note
@@ -516,6 +514,7 @@ def interact(app):
     reader = Reader(config.home() / "history", app.complete)
 
     agent.poll_note = make_poll_note(reader, console)
+    agent.has_input = reader.console.has_pending_keydown if reader.console else None   # клавиша останавливает работу
     while True:
         title = window_title(os.getcwd())        # папка могла смениться, запущенная программа - перебить подпись
         if not get_title().endswith(DONE_MARK):  # квадратик "готово" не стирать: он живёт до следующей задачи

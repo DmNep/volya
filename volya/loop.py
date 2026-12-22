@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 
 from .i18n import t
@@ -14,6 +15,8 @@ from .shadow import Shadow, ShadowError, branch_of
 
 THINKING_TRACE_MAX = 20000          # предел размышлений в trace (chars)
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
+# клавиша нажата во время работы: ход не обрывается, модель просто должна продолжить с того же места
+RESUMED = "[interrupted by user; continue from where you stopped]"
 
 
 class Agent:
@@ -36,6 +39,9 @@ class Agent:
         self._save_failed = False
         self._compact_asked = False
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
+        self.has_input = None                 # функция: есть ли в консоли нажатие (тогда клавиша останавливает работу)
+        self._halt = threading.Event()        # клавиша нажата: остановить стрим модели и её команду
+        self._watch_stop = threading.Event()  # сторож ввода закончил работу
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.tools = None                    # набор инструментов модели (None - tools.TOOLS); субагенту subagent не выдают
         self.inbox = ""                      # ящик этого агента, если он субагент (--inbox); иначе письма детей
@@ -249,6 +255,11 @@ class Agent:
         if getattr(self.backend, "vision", False):
             for line in images.warnings(text):
                 self.console.line(line)
+        self._halt.clear()
+        self._watch_stop.clear()
+        watcher = threading.Thread(target=self._watch_keys, daemon=True) if self.has_input else None
+        if watcher is not None:
+            watcher.start()
         spin = busy()          # крутиться в заголовке, пока идёт весь ход: запрос к модели и её команды
         spin.__enter__()
         try:
@@ -268,6 +279,9 @@ class Agent:
             self.save()
             return False
         finally:
+            self._watch_stop.set()
+            if watcher is not None:
+                watcher.join(timeout=1.0)
             spin.__exit__(None, None, None)
             self._finish_reply()
 
@@ -297,7 +311,7 @@ class Agent:
                 reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", "")),
                                             self.messages if history is None else history,
                                             self.tools if self.tools is not None else tools.TOOLS,
-                                            on_text=c.text,
+                                            on_text=c.text, cancel=self._halt.is_set,
                                             on_thinking=lambda s: (thoughts.append(s), c.thinking(s)))
                 self.last_reply = reply
                 if thoughts and self.trace_thinking:
@@ -349,6 +363,44 @@ class Agent:
         self._compact_asked = self._refused_summary = False
         self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps, notes)]
 
+    def _watch_keys(self):
+        """Пока идёт ход: нажатая клавиша останавливает модель и её команду (ход при этом не обрывается)."""
+        while not self._watch_stop.is_set():
+            if self.has_input is not None and self.has_input():
+                self._halt.set()
+            time.sleep(0.05)
+
+    def _add_user_text(self, text):
+        """Реплика пользователя без нарушения чередования ролей: к последнему user, если он уже последний."""
+        last = self.messages[-1] if self.messages else None
+        if last and last["role"] == "user":
+            if isinstance(last["content"], str):
+                self.messages[-1] = {**last, "content": last["content"] + "\n\n" + text}
+            else:
+                last["content"].append({"type": "text", "text": text})
+            return
+        self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+
+    def _resume(self, results=None):
+        """Пользователь остановил работу клавишей: спросить, что он хотел сказать, и продолжить с того же места.
+
+        results - результаты инструментов этого шага, к которым добавить реплику; None - оборван ответ модели.
+        """
+        note = self.poll_note() if self.poll_note else ""
+        self._halt.clear()                    # это была заметка; следующая клавиша снова остановит работу
+        if note:
+            self.trace("note", text=note[:2000])
+            text = f"{note}\n{RESUMED}"
+        else:
+            text = RESUMED
+            self.console.line(t("note.resumed"))
+        if results is not None:
+            results.append({"type": "text", "text": text})
+            self.messages.append({"role": "user", "content": results})
+        else:
+            self._add_user_text(text)
+        self.save()
+
     def _mail(self):
         """Письма, адресованные этому агенту. Пустой ящик - пустая строка, лишних токенов нет."""
         try:
@@ -382,7 +434,7 @@ class Agent:
                 if isinstance(args.get("command"), str):
                     c.work("$ " + args["command"] + ("   [background]" if args.get("background") else ""))
                 started = time.time()
-                out = tools.run_command(args)
+                out = tools.run_command(args, cancel=self._halt.is_set)
                 code = re.search(r"\[exit (-?\d+)\]\s*$", out)
                 self.trace("tool", command=str(args.get("command"))[:2000], seconds=round(time.time() - started, 2),
                            exit=int(code.group(1)) if code else None, out_chars=len(out),
@@ -431,6 +483,11 @@ class Agent:
             self.usage["in"] += reply.tokens_in
             self.usage["out"] += reply.tokens_out
             self.usage["ctx"] = reply.tokens_in + reply.tokens_out
+            if reply.interrupted:            # клавиша нажата посреди ответа: в историю - что успело прийти
+                if reply.blocks:
+                    self.messages.append({"role": "assistant", "content": reply.blocks})
+                self._resume()
+                continue
             if not reply.blocks:
                 if empty_left > 0:
                     empty_left -= 1
@@ -451,6 +508,8 @@ class Agent:
                     if mail:                      # письма доставляет харнесс: модель не ходит в ящик
                         out += "\n" + mail
                     results.append({"type": "tool_result", "tool_use_id": b["id"], "content": out + self.meter()})
+                    if self._halt.is_set():
+                        break                 # клавиша нажата: остальные вызовы этого ответа не запускаем
             except KeyboardInterrupt:
                 # модель должна знать, что команда была прервана, а не пропала бесследно
                 for b in calls[len(results):]:
@@ -459,10 +518,17 @@ class Agent:
                 self.messages.append({"role": "user", "content": results})
                 self.save()
                 raise
+            if self._halt.is_set() and len(results) < len(calls):
+                for b in calls[len(results):]:
+                    results.append({"type": "tool_result", "tool_use_id": b["id"],
+                                    "content": "[interrupted by user]" + self.meter()})
             if not results:
                 self._hint_if_full()
                 self.save()
                 return
+            if self._halt.is_set():           # остановлено клавишей посреди инструментов: спросить и продолжить
+                self._resume(results)
+                continue
             full = self.threshold()
             # счётчик сервера не знает о только что полученном выводе: оцениваем его (3 символа на токен)
             fresh = max(0, sum(len(r.get("content") or r.get("text") or "") for r in results) - 1000) // 3
@@ -473,6 +539,7 @@ class Agent:
                                            "Call `reset` now with a summary of everything worth keeping.]")
                 full = 0.0                                  # дать модели ход на reset
             note = self.poll_note() if self.poll_note else ""
+            self._halt.clear()                  # набранное в приглашении - это заметка, а не остановка
             if note:                            # пользователь поправил модель по ходу работы: это его реплика в диалоге
                 self.trace("note", text=note[:2000])
                 # отдельный блок, а не хвост вывода команды: модель читает его как слова пользователя

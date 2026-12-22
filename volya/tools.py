@@ -67,7 +67,7 @@ def limit_output(out, limit=MAX_OUT, save=True):
     return out[:h] + "\n" + note + "\n" + out[-h:]
 
 
-def run_command(args, cwd=None):
+def run_command(args, cwd=None, cancel=None):
     """Выполняет вызов powershell. Ошибки аргументов возвращаются как текст для модели."""
     command = args.get("command")
     if not isinstance(command, str) or not command.strip():
@@ -80,5 +80,5 @@ def run_command(args, cwd=None):
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
         timeout = 120
     if os.name == "nt":
-        return limit_output(runner.run_powershell(command, timeout=timeout, cwd=cwd))
-    return limit_output(runner.run_shell(command, timeout=timeout, cwd=cwd))
+        return limit_output(runner.run_powershell(command, timeout=timeout, cwd=cwd, cancel=cancel))
+    return limit_output(runner.run_shell(command, timeout=timeout, cwd=cwd, cancel=cancel))

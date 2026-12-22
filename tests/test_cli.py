@@ -258,10 +258,14 @@ class NotePromptTests(Base):
         self.assertEqual(self.poll(self.FakeReader(note)), note)          # модели уходит целиком
         self.assertIn("[заметка ушла модели: " + "а" * 59 + "…]", self.out.getvalue())
 
-    def test_empty_note_and_ctrl_c_just_cancel(self):
+    def test_empty_note_cancels_silently(self):
         self.assertEqual(self.poll(self.FakeReader("   ")), "")
-        self.assertEqual(self.poll(self.FakeReader(boom=KeyboardInterrupt)), "")
-        self.assertEqual(self.out.getvalue().count("[заметка отменена]"), 2)
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_ctrl_c_in_the_note_prompt_aborts_the_turn(self):
+        for boom in (EOFError, KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.poll(self.FakeReader(boom=boom))
 
     def test_idle_timeout_is_silent_and_asks_with_the_timeout(self):
         reader = self.FakeReader(None)                       # приглашение исчезло само: ничего не набрано

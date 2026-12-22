@@ -140,7 +140,7 @@ Gemini, Groq, Mistral, OpenRouter, xAI, Kimi, GLM, Qwen и другие). Нап
                    "выполнить одну задачу и выйти; `-p -` читает задачу из stdin"),
     "note.prompt": ("note (Enter - to the model)> ", "заметка (Enter - модели)> "),
     "note.sent": ("[note sent to the model: {text}]", "[заметка ушла модели: {text}]"),
-    "note.cancelled": ("[note cancelled]", "[заметка отменена]"),
+    "note.resumed": ("[continuing from where we stopped]", "[продолжаю с прерванного места]"),
     "cli.quiet": ("with -p print only the final answer (on failure, the error)",
                   "с -p печатать только итоговый ответ (при сбое - ошибку)"),
     "cli.empty_task": ("the task from stdin is empty", "задача из stdin пустая"),

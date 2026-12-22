@@ -158,7 +158,7 @@ class AgentUndoTests(ShadowBase):
         return a
 
     @staticmethod
-    def edit_files(args, cwd=None):
+    def edit_files(args, cwd=None, cancel=None):
         Path("a.txt").write_text("после хода", encoding="utf-8")
         Path("создано.txt").write_text("x", encoding="utf-8")
         return "сделано"

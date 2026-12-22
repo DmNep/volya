@@ -113,7 +113,8 @@ class OpenAIBackend:
                     self.context = value
                     break
 
-    def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
+    def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop, cancel=None):
+        """Один запрос. cancel() -> True: пользователь остановил работу, вернуть что успело прийти."""
         t0 = time.time()
         body = {"model": self.model, "stream": True,
                 "stream_options": {"include_usage": True},
@@ -144,9 +145,12 @@ class OpenAIBackend:
         splitter = ThinkSplitter(on_text, emit_thinking) if self.think_tags else None
         tokens_in = tokens_out = 0
         prompt_tps = decode_tps = None
-        stop, done = "", False
+        stop, done, cancelled = "", False, False
         with open_stream(self.base_url + "/chat/completions", self._headers(), body, self.timeout) as resp:
             for ev in sse_events(resp):
+                if cancel is not None and cancel():
+                    cancelled = True
+                    break
                 if ev.get("_done"):
                     done = True
                     continue
@@ -178,11 +182,13 @@ class OpenAIBackend:
                         c["name"] = f.get("name") or c["name"]
                         c["args"] += f.get("arguments") or ""
                     stop = ch.get("finish_reason") or stop
-        if not (stop or done):            # ни finish_reason, ни [DONE]: поток оборван
+        if not cancelled and not (stop or done):            # ни finish_reason, ни [DONE]: поток оборван
             raise truncated()
         if splitter:
             splitter.finish()
             text = splitter.text
+        if cancelled:
+            calls = {}                    # недописанные вызовы инструментов: аргументы могли не дойти
         estimated = not tokens_in
         if estimated:  # сервер не прислал usage -> грубая оценка
             tokens_in = len(json.dumps(body["messages"], ensure_ascii=False)) // 3
@@ -197,5 +203,5 @@ class OpenAIBackend:
             blocks.append({"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"],
                            "input": parse_args(c["args"])})
         reply = Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated,
-                      prompt_tps, decode_tps)
+                      prompt_tps, decode_tps, interrupted=cancelled)
         return fill_tps(reply, ttft)

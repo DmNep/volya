@@ -1,10 +1,12 @@
 from volya.tools import TOOL_NAME
 import json
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
-from volya import compact, trace
+from volya import compact, loop, tools, trace
 from volya.backends import BackendError, Reply
 from volya.loop import Agent
 from volya.session import Session
@@ -175,6 +177,103 @@ class RememberPromptTests(Base):
         system = json.dumps(self.srv.requests[0][1]["system"], ensure_ascii=False)
         self.assertIn("User reminders", system)
         self.assertIn("всегда отвечай по-русски", system)
+
+
+@unittest.skipUnless(WIN, "нужен PowerShell")
+class KeyStopTests(Base):
+    """Клавиша во время работы останавливает модель и её команду; ход продолжается с того же места."""
+
+    def test_command_is_interrupted_and_the_model_continues(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "Start-Sleep -Seconds 30"})),
+                             fs.anthropic_text("продолжил")]
+        a = self.anthropic_agent()
+        a.poll_note = lambda: ""
+        real = tools.run_command
+
+        def press_a_key(args, cwd=None, cancel=None):
+            a._halt.set()                             # пользователь нажал клавишу, пока шла команда
+            return real(args, cwd=cwd, cancel=cancel)
+
+        with mock.patch.object(tools, "run_command", side_effect=press_a_key):
+            started = time.monotonic()
+            self.assertTrue(a.ask("работай"))
+            spent = time.monotonic() - started
+        self.assertLess(spent, 15)                    # команда убита, а не досыпает свои 30 секунд
+        blocks = self.srv.requests[1][1]["messages"][-1]["content"]
+        self.assertEqual(blocks[0]["type"], "tool_result")
+        self.assertIn("[interrupted by user]", blocks[0]["content"])
+        self.assertEqual((blocks[-1]["type"], blocks[-1]["text"]), ("text", loop.RESUMED))
+        self.assertIn("продолжаю с прерванного места", self.out.getvalue())
+
+    def test_interrupted_stream_keeps_what_arrived_and_the_note_follows_the_marker(self):
+        self.srv.replies += [fs.anthropic_text("начал отвечать", pieces=["начал", " отвечать"]),
+                             fs.anthropic_text("продолжил")]
+        a = self.anthropic_agent()
+        notes = ["ой, за три дня"]
+        a.poll_note = lambda: notes.pop(0) if notes else ""
+        real = a.backend.stream
+        armed = {"on": True}
+
+        def stream_stopped_after_a_chunk(*args, **kwargs):
+            if not armed["on"]:
+                return real(*args, **kwargs)
+            seen = {"n": 0}
+
+            def stop_after_a_chunk():
+                seen["n"] += 1
+                if seen["n"] >= 4:                    # остановка приходит на втором чанке первого ответа
+                    armed["on"] = False
+                    return True
+                return False
+
+            kwargs["cancel"] = stop_after_a_chunk
+            return real(*args, **kwargs)
+
+        with mock.patch.object(a.backend, "stream", side_effect=stream_stopped_after_a_chunk):
+            self.assertTrue(a.ask("работай"))
+        self.assertEqual([m["role"] for m in a.messages], ["user", "assistant", "user", "assistant"])
+        self.assertEqual(a.messages[1]["content"][0]["text"], "начал")   # что успело прийти
+        tail = a.messages[2]["content"][-1]["text"]
+        self.assertIn("ой, за три дня", tail)
+        self.assertIn(loop.RESUMED, tail)
+        self.assertIn("ой, за три дня", json.dumps(self.srv.requests[1][1]["messages"][-1], ensure_ascii=False))
+
+    def test_interrupt_before_the_first_token_keeps_the_request_text(self):
+        self.srv.replies += [fs.anthropic_text("продолжил")]
+        a = self.anthropic_agent()
+        a.poll_note = lambda: "за три дня"
+        real = a._stream
+        calls = {"n": 0}
+
+        def first_is_interrupted(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return Reply([], 0, 0, "", 0.1, interrupted=True)
+            return real(*args, **kwargs)
+
+        with mock.patch.object(a, "_stream", side_effect=first_is_interrupted):
+            self.assertTrue(a.ask("работай"))
+        self.assertEqual(len(a.messages), 2)          # запрос и ответ, без двух user подряд
+        sent = a.messages[0]["content"]
+        self.assertIn("работай", sent)
+        self.assertIn("за три дня", sent)
+        self.assertIn(loop.RESUMED, sent)
+
+    def test_key_watcher_sets_halt_when_input_appears(self):
+        a = self.anthropic_agent()
+        a.has_input = lambda: True
+        a._halt.clear()
+        a._watch_stop.clear()
+        watcher = threading.Thread(target=a._watch_keys, daemon=True)
+        watcher.start()
+        try:
+            deadline = time.monotonic() + 2
+            while not a._halt.is_set() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(a._halt.is_set())
+        finally:
+            a._watch_stop.set()
+            watcher.join(timeout=1)
 
 
 class FailureTests(Base):

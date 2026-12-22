@@ -32,8 +32,11 @@ def _kill_tree(p):
             pass
 
 
-def run_shell(command, timeout=120, cwd=None):
-    """Возвращает вывод (stdout и stderr вместе) и строку [exit N] либо сообщение о таймауте."""
+def run_shell(command, timeout=120, cwd=None, cancel=None):
+    """Возвращает вывод (stdout и stderr вместе) и строку [exit N] либо сообщение о таймауте.
+
+    cancel() -> True: пользователь нажал клавишу - дерево процессов убивается, отдаём что успело выйти.
+    """
     try:
         p = _popen(command, timeout, cwd, subprocess.PIPE)
     except FileNotFoundError:
@@ -44,14 +47,25 @@ def run_shell(command, timeout=120, cwd=None):
     if spin:
         spin.freeze()
     try:
+        deadline = time.monotonic() + timeout
         try:
-            data, _ = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_tree(p)
-            data, _ = p.communicate()
-            data = data.decode("utf-8", "replace").rstrip("\r\n")
-            msg = f"[timeout after {timeout}s, command and its child processes killed]"
-            return data + "\n" + msg if data else msg
+            while True:
+                left = deadline - time.monotonic()
+                try:
+                    data, _ = p.communicate(timeout=min(0.2, max(left, 0.01)))
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancel is not None and cancel():
+                        _kill_tree(p)
+                        data, _ = p.communicate()
+                        data = data.decode("utf-8", "replace").rstrip("\r\n")
+                        return data + "\n[interrupted by user]" if data else "[interrupted by user]"
+                    if left <= 0:
+                        _kill_tree(p)
+                        data, _ = p.communicate()
+                        data = data.decode("utf-8", "replace").rstrip("\r\n")
+                        msg = f"[timeout after {timeout}s, command and its child processes killed]"
+                        return data + "\n" + msg if data else msg
         except BaseException:           # Ctrl+C и прочее: не оставляем процессы-сироты
             _kill_tree(p)
             p.communicate()

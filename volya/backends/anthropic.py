@@ -83,7 +83,8 @@ class AnthropicBackend:
         out[-1] = last
         return out
 
-    def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
+    def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop, cancel=None):
+        """Один запрос. cancel() -> True: пользователь остановил работу, вернуть что успело прийти."""
         t0 = time.time()
         messages = _without_thinking(messages)
         if self.vision:
@@ -102,9 +103,12 @@ class AnthropicBackend:
         blocks, jbuf = {}, {}
         tokens_in = tokens_out = 0
         ttft = None                       # секунды до первого содержательного чанка
-        stop = ""
+        stop, cancelled = "", False
         with open_stream(self.base_url + "/v1/messages", headers, body, self.timeout) as resp:
             for ev in sse_events(resp):
+                if cancel is not None and cancel():
+                    cancelled = True
+                    break
                 t = ev.get("type")
                 if t == "message_start":
                     u = ev["message"].get("usage", {})
@@ -138,8 +142,10 @@ class AnthropicBackend:
                     err = ev.get("error", {})
                     raise BackendError(f"{err.get('type', 'error')}: {err.get('message', err)}",
                                        retryable=err.get("type") in ("overloaded_error", "api_error"))
-        if not stop:                      # message_delta со stop_reason не пришёл: поток оборван
+        if not cancelled and not stop:    # message_delta со stop_reason не пришёл: поток оборван
             raise truncated()
-        out = [blocks[i] for i in sorted(blocks) if blocks[i]["type"] in ("text", "tool_use")]
-        reply = Reply(out, tokens_in, tokens_out, stop, time.time() - t0)
+        kinds = ("text",) if cancelled else ("text", "tool_use")   # недописанный вызов инструмента не берём
+        out = [blocks[i] for i in sorted(blocks)
+               if blocks[i]["type"] in kinds and (blocks[i]["type"] != "text" or blocks[i].get("text"))]
+        reply = Reply(out, tokens_in, tokens_out, stop, time.time() - t0, interrupted=cancelled)
         return fill_tps(reply, ttft)
