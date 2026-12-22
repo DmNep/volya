@@ -76,9 +76,10 @@ class busy:
         self._th = None
 
     def __enter__(self):
-        from .ui import DONE_MARK
+        from .ui import DONE_MARKS
         title = _title_get()
-        self._title = title.strip(_frames + " " + DONE_MARK) if title else ""   # заодно снимаем квадратик "готово"
+        marks = "".join(DONE_MARKS)                                              # заодно снимаем квадратик "готово"
+        self._title = title.strip(_frames + " " + marks) if title else ""
         self._hwnd = kernel32.GetConsoleWindow() if (os.name == "nt" and kernel32) else None
         self._th = threading.Thread(target=self._spin, daemon=True)
         self._th.start()

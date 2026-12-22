@@ -103,7 +103,14 @@ class TitleMarkTests(unittest.TestCase):
         with mock.patch.object(ui, "set_title", side_effect=seen.append), \
                 mock.patch.object(ui, "_flash"):
             ui.unmark_done("Volya - harness" + ui.DONE_MARK)          # заголовок без пробела - тоже снимаем
-        self.assertEqual(seen, ["Volya - harness"])
+            ui.unmark_done("Volya - harness \u28ff")                  # и прежний квадратик 2x4
+        self.assertEqual(seen, ["Volya - harness", "Volya - harness"])
+
+    def test_mark_is_the_same_cell_as_a_spinner_frame(self):
+        from volya import spin, ui
+        dots = bin(ord(ui.DONE_MARK) - 0x2800).count("1")
+        self.assertEqual(dots, 6)                                     # 2x3, как кадр спиннера, а не 2x4
+        self.assertNotIn(ui.DONE_MARK, spin._frames)                  # при этом ни один кадр с ним не совпадает
 
     def test_spinner_strips_the_done_mark_of_a_previous_answer(self):
         from volya import spin, ui

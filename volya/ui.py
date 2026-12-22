@@ -152,7 +152,8 @@ class Linker:
         return done
 
 
-DONE_MARK = "\u28ff"             # все точки Брайля: заметный квадратик в конце заголовка
+DONE_MARK = "\u283f"             # все шесть точек Брайля: квадратик в конце заголовка, как кадр спиннера
+DONE_MARKS = (DONE_MARK, "\u28ff")  # второй - прежний квадратик 2x4, снимаем и его
 
 
 import threading
@@ -209,7 +210,14 @@ def mark_done(title):
 
 def unmark_done(title):
     """Убрать квадратик: окно посмотрели."""
-    base = title[: -len(" " + DONE_MARK)] if title.endswith(" " + DONE_MARK) else title.rstrip(DONE_MARK)
+    base = title
+    for mark in DONE_MARKS:
+        if base.endswith(" " + mark):
+            base = base[: -len(mark) - 1]
+            break
+        if base.endswith(mark):
+            base = base[: -len(mark)]
+            break
     set_title(base)
     if os.name == "nt":
         try:
