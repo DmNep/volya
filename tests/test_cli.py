@@ -251,12 +251,12 @@ class NotePromptTests(Base):
 
     def test_note_is_delivered_and_confirmed(self):
         self.assertEqual(self.poll(self.FakeReader("не трогай tests/")), "не трогай tests/")
-        self.assertIn("[заметка ушла модели и останется на сессию: не трогай tests/]", self.out.getvalue())
+        self.assertIn("[заметка ушла модели: не трогай tests/]", self.out.getvalue())
 
     def test_long_note_is_shortened_only_in_the_confirmation(self):
         note = "а" * 200
         self.assertEqual(self.poll(self.FakeReader(note)), note)          # модели уходит целиком
-        self.assertIn("[заметка ушла модели и останется на сессию: " + "а" * 59 + "…]", self.out.getvalue())
+        self.assertIn("[заметка ушла модели: " + "а" * 59 + "…]", self.out.getvalue())
 
     def test_empty_note_and_ctrl_c_just_cancel(self):
         self.assertEqual(self.poll(self.FakeReader("   ")), "")

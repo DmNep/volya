@@ -47,6 +47,13 @@ class PureTests(unittest.TestCase):
         for call, result in zip(small[1::2], small[2::2]):
             self.assertEqual(call["content"][0]["id"], result["content"][0]["tool_use_id"])
 
+    def test_mid_task_notes_are_carried_by_the_summary(self):
+        history = [{"role": "user", "content": "почини склад"}]
+        msg = compact.summary_message("итог", compact.last_request(history), ["$ x\ny"], ["за три дня"])
+        self.assertIn(compact.NOTES + "за три дня", msg["content"])
+        self.assertTrue(msg["content"].endswith(compact.TAIL))     # поправки перед "продолжай"
+        self.assertEqual(compact.last_request([msg]), "почини склад")
+
     def test_request_survives_repeated_resets(self):
         history = [{"role": "user", "content": "почини склад"}]
         for n in range(3):

@@ -441,7 +441,7 @@ def run_single(cfg, args, console, kept):
             agent.undo_wanted = True
         if not fresh:
             messages, usage, meta = session.load()
-            agent.restore(messages, usage, meta)
+            agent.restore(messages, usage)
             console.line(t("cli.resume", name=session.name, n=len(messages)))
             _cwd = "" if args.nocwd else meta.get("cwd", "")
             if _cwd and os.path.isdir(_cwd):

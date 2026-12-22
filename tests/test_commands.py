@@ -126,26 +126,7 @@ class RememberTests(Base):
         self.assertNotIn("используй pytest", prompt.build(str(proj)))
         self.assertIn("используй pytest", app.agent.remember)      # и агент это видит (раньше - нет)
 
-    def test_notes_command_lists_adds_and_removes(self):
-        app = self.make_app(self.tmp.name)
-        commands.dispatch(app, "/notes add не трогай tests/")
-        self.assertEqual(app.agent.notes, ["не трогай tests/"])
-        commands.dispatch(app, "/notes add не трогай tests/")       # дубль не добавляется
-        self.assertEqual(app.agent.notes, ["не трогай tests/"])
-        self.assertIn("уже есть", self.out.getvalue())
-        commands.dispatch(app, "/notes")
-        self.assertIn("1. не трогай tests/", self.out.getvalue())
-        commands.dispatch(app, "/notes del 1")
-        self.assertEqual(app.agent.notes, [])
-        self.assertIn("заметка снята", self.out.getvalue())
-        commands.dispatch(app, "/notes add вторая")
-        commands.dispatch(app, "/notes clear")
-        self.assertEqual(app.agent.notes, [])
-        self.assertIn("заметки сессии убраны", self.out.getvalue())
-        commands.dispatch(app, "/notes del 9")
-        self.assertIn("так: /notes", self.out.getvalue())
-        commands.dispatch(app, "/notes")
-        self.assertIn("заметок в этой сессии нет", self.out.getvalue())
+
 
 
 class DispatchTests(Base):
