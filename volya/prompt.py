@@ -39,7 +39,7 @@ def project_instructions(cwd):
     return None, ""
 
 
-def build(cwd, remember=""):
+def build(cwd, remember="", notes=()):
     parts = [SYSTEM.format(cwd=cwd)]
     name, text = project_instructions(cwd)
     if name:
@@ -47,6 +47,9 @@ def build(cwd, remember=""):
                      f"to keep notes for future sessions):\n{text}")
     if remember and remember.strip():
         parts.append("User reminders for this session (/remember); follow them:\n" + remember.strip())
+    if notes:                       # реплики, сказанные пользователем по ходу работы: живут до конца сессии
+        parts.append("Notes from the user written during this session (follow them):\n"
+                     + "\n".join(f"- {n}" for n in notes))
     idx = skills.index(cwd)
     if idx:
         parts.append(idx)

@@ -41,10 +41,20 @@ class App:
 
     def __init__(self, cfg, agent, console):
         self.cfg, self.agent, self.console = cfg, agent, console
+        self._remember = ""
         self.remember = commands.read_remember()   # заметки /remember: в системный промпт каждого запроса
         self.aliases, warnings = commands.check_aliases(cfg.aliases)
         for w in cfg.warnings + warnings:
             console.line(f"[config] {w}")
+
+    @property
+    def remember(self):
+        return self._remember
+
+    @remember.setter
+    def remember(self, value):
+        self._remember = value
+        self.agent.remember = value            # системный промпт читает agent.remember (раньше не доходило)
 
     def complete(self, prefix):
         return commands.candidates(prefix, self.aliases)
@@ -170,21 +180,29 @@ def _short(text, limit=60):
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
+NOTE_IDLE = 8.0     # пустое приглашение заметки живёт столько секунд и исчезает само
+
+
 def make_poll_note(reader, console):
     """Функция для агента: заметка пользователя, набранная во время хода, либо "".
 
     Клавиша в очереди консоли - гасим текущую строку, читаем заметку тем же редактором,
-    подтверждаем доставку. Пустая строка или Ctrl+C - заметки нет, ход не прерывается.
+    подтверждаем доставку. Мисклик обходится дёшево: пока ничего не набрано, приглашение
+    исчезает само через NOTE_IDLE секунд, и ход идёт дальше молча; начатый текст ждёт
+    сколько угодно. Пустая строка или Ctrl+C - заметки нет, ход не прерывается.
     """
     def poll_note():
         if not (reader.console and reader.console.has_pending_keydown()):
             return ""
         console.end()
         try:
-            note = read_message(reader, t("note.prompt")).strip()
+            note = read_message(reader, t("note.prompt"), idle=NOTE_IDLE)
         except (EOFError, KeyboardInterrupt):
             console.line(t("note.cancelled"))
             return ""
+        if note is None:
+            return ""                         # пусто и тишина: приглашение исчезло, ничего не было
+        note = note.strip()
         if not note:
             console.line(t("note.cancelled"))
             return ""
@@ -423,7 +441,7 @@ def run_single(cfg, args, console, kept):
             agent.undo_wanted = True
         if not fresh:
             messages, usage, meta = session.load()
-            agent.restore(messages, usage)
+            agent.restore(messages, usage, meta)
             console.line(t("cli.resume", name=session.name, n=len(messages)))
             _cwd = "" if args.nocwd else meta.get("cwd", "")
             if _cwd and os.path.isdir(_cwd):

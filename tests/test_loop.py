@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest import mock
 
-from volya import compact, trace
+from volya import compact, loop, trace
 from volya.backends import BackendError, Reply
 from volya.loop import Agent
 from volya.session import Session
@@ -132,9 +132,10 @@ class NoteTests(Base):
         notes = ["не трогай папку data", ""]
         a.poll_note = lambda: notes.pop(0)
         self.assertTrue(a.ask("работай"))
-        kept = a.messages[0]["content"]
-        self.assertTrue(kept.startswith(compact.HEAD))               # история сжата в резюме
-        self.assertIn(compact.NOTES + "не трогай папку data", kept)   # а заметка пережила reset
+        self.assertTrue(a.messages[0]["content"].startswith(compact.HEAD))    # история сжата в резюме
+        self.assertEqual(a.notes, ["не трогай папку data"])                  # а заметка ушла в системный промпт
+        sent = json.dumps(self.srv.requests[1][1], ensure_ascii=False)
+        self.assertIn("- не трогай папку data", sent)                          # её видит следующий запрос
 
     def test_note_text_goes_to_the_trace(self):
         self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
@@ -152,6 +153,72 @@ class NoteTests(Base):
         a.poll_note = lambda: ""
         a.ask("работай")
         self.assertNotIn("user note", json.dumps(self.srv.requests[1][1]["messages"], ensure_ascii=False))
+
+
+@unittest.skipUnless(WIN, "нужен PowerShell")
+class SessionNoteTests(Base):
+    """Заметка по ходу работы - полноценная реплика: в шаге и в системном промпте до конца сессии."""
+
+    def test_note_goes_into_the_system_prompt_and_survives_reset(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_tool("reset", json.dumps({"summary": "итог"})),
+                             fs.anthropic_text("ок")]
+        a = self.anthropic_agent()
+        notes = ["не трогай папку data", ""]
+        a.poll_note = lambda: notes.pop(0)
+        self.assertTrue(a.ask("работай"))
+        self.assertEqual(a.notes, ["не трогай папку data"])
+        self.assertIn("- не трогай папку data", json.dumps(self.srv.requests[1][1], ensure_ascii=False))
+        # после reset история сжата, а заметка всё ещё в системном промпте следующего запроса
+        self.assertTrue(a.messages[0]["content"].startswith(compact.HEAD))
+        self.assertIn("- не трогай папку data", json.dumps(self.srv.requests[2][1], ensure_ascii=False))
+
+    def test_duplicate_note_is_not_added_twice(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo два"})),
+                             fs.anthropic_text("ок")]
+        a = self.anthropic_agent()
+        notes = ["не трогай data", "не трогай data"]
+        a.poll_note = lambda: notes.pop(0) if notes else ""
+        a.ask("работай")
+        self.assertEqual(a.notes, ["не трогай data"])
+        self.assertIn("уже есть", self.out.getvalue())
+
+    def test_notes_are_capped_and_long_ones_are_cut(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("ок")]
+        a = self.anthropic_agent()
+        a.notes = [f"заметка {i}" for i in range(loop.MAX_NOTES)]
+        a.poll_note = lambda: "я" * 5000
+        a.ask("работай")
+        self.assertEqual(len(a.notes), loop.MAX_NOTES)             # сверх предела не добавляем
+        self.assertIn("заметок уже", self.out.getvalue())
+        a.notes = []
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("ок")]
+        a.ask("ещё раз")
+        self.assertEqual(len(a.notes[0]), loop.MAX_NOTE_CHARS)     # длинная режется до предела
+
+    def test_notes_live_in_the_session_and_come_back_on_resume(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("ок")]
+        a = self.anthropic_agent()
+        a.poll_note = lambda: "не трогай папку data"
+        a.ask("работай")
+        messages, usage, meta = Session(a.session.name).load()
+        self.assertEqual(meta.get("notes"), ["не трогай папку data"])
+        b = self.anthropic_agent()
+        b.restore(messages, usage, meta)
+        self.assertEqual(b.notes, ["не трогай папку data"])
+
+    def test_remember_notes_reach_the_system_prompt(self):
+        self.srv.replies.append(fs.anthropic_text("ок"))
+        a = self.anthropic_agent()
+        a.remember = "- всегда отвечай по-русски"
+        a.ask("привет")
+        system = json.dumps(self.srv.requests[0][1]["system"], ensure_ascii=False)
+        self.assertIn("User reminders", system)
+        self.assertIn("всегда отвечай по-русски", system)
 
 
 class FailureTests(Base):

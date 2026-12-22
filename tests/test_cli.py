@@ -240,7 +240,8 @@ class NotePromptTests(Base):
             self.console = NotePromptTests.FakeConsole(pending)
             self.text, self.boom = text, boom
 
-        def read(self, prompt="", ghost=""):
+        def read(self, prompt="", ghost="", idle=None):
+            self.idle = idle
             if self.boom:
                 raise self.boom
             return self.text
@@ -250,17 +251,28 @@ class NotePromptTests(Base):
 
     def test_note_is_delivered_and_confirmed(self):
         self.assertEqual(self.poll(self.FakeReader("не трогай tests/")), "не трогай tests/")
-        self.assertIn("[заметка ушла модели: не трогай tests/]", self.out.getvalue())
+        self.assertIn("[заметка ушла модели и останется на сессию: не трогай tests/]", self.out.getvalue())
 
     def test_long_note_is_shortened_only_in_the_confirmation(self):
         note = "а" * 200
         self.assertEqual(self.poll(self.FakeReader(note)), note)          # модели уходит целиком
-        self.assertIn("[заметка ушла модели: " + "а" * 59 + "…]", self.out.getvalue())
+        self.assertIn("[заметка ушла модели и останется на сессию: " + "а" * 59 + "…]", self.out.getvalue())
 
     def test_empty_note_and_ctrl_c_just_cancel(self):
         self.assertEqual(self.poll(self.FakeReader("   ")), "")
         self.assertEqual(self.poll(self.FakeReader(boom=KeyboardInterrupt)), "")
         self.assertEqual(self.out.getvalue().count("[заметка отменена]"), 2)
+
+    def test_idle_timeout_is_silent_and_asks_with_the_timeout(self):
+        reader = self.FakeReader(None)                       # приглашение исчезло само: ничего не набрано
+        self.assertEqual(self.poll(reader), "")
+        self.assertEqual(reader.idle, cli.NOTE_IDLE)
+        self.assertEqual(self.out.getvalue(), "")             # ни строчки: мисклик не должен шуметь
+
+    def test_note_needs_the_idle_timeout_only_from_the_reader(self):
+        reader = self.FakeReader("не трогай tests/")
+        self.poll(reader)
+        self.assertEqual(reader.idle, cli.NOTE_IDLE)
 
     def test_no_key_pressed_means_no_prompt(self):
         self.assertEqual(self.poll(self.FakeReader("не должна уйти", pending=False)), "")

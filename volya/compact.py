@@ -16,7 +16,6 @@ OVERFLOW_PROMPT = ("The conversation no longer fits the context window, so this 
 HEAD = "Summary of prior work:\n"
 REQUEST = "\n\nThe user's request, verbatim:\n"
 STEPS = "\n\nLatest steps, verbatim:\n"
-NOTES = "\n\nUser notes written while you worked, verbatim:\n"
 TAIL = "\n\nContinue the task."
 
 # (предел символов на кусок текста, выбрасывать ли старые шаги) - от мягкого к жёсткому
@@ -81,14 +80,12 @@ def last_step(messages, limit=1500):
     return []
 
 
-def summary_message(summary, request, steps, notes=()):
+def summary_message(summary, request, steps):
     text = HEAD + summary
     if request:
         text += REQUEST + cut(request, 4000)
     if steps:
         text += STEPS + "\n\n".join(steps)
-    if notes:                                   # заметки, написанные во время хода: после шагов, перед "продолжай"
-        text += NOTES + "\n".join(notes)
     return {"role": "user", "content": text + TAIL}
 
 

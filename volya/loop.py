@@ -13,6 +13,8 @@ from .spin import busy
 from .shadow import Shadow, ShadowError, branch_of
 
 THINKING_TRACE_MAX = 20000          # предел размышлений в trace (chars)
+MAX_NOTES = 20                      # заметок сессии (реплик пользователя по ходу работы) помним не больше
+MAX_NOTE_CHARS = 1000               # предел длины одной заметки сессии
 INTERRUPTED = "[interrupted: volya stopped before this command finished]"
 
 
@@ -36,6 +38,7 @@ class Agent:
         self._save_failed = False
         self._compact_asked = False
         self.poll_note = None                 # функция: заметка пользователя посреди хода или "" (интерактивный режим)
+        self.notes = []                       # заметки сессии: уходят в системный промпт до конца сессии
         self.max_steps = 0                   # предел обращений к модели за ход (0 - без предела; нужен эвалам)
         self.tools = None                    # набор инструментов модели (None - tools.TOOLS); субагенту subagent не выдают
         self.inbox = ""                      # ящик этого агента, если он субагент (--inbox); иначе письма детей
@@ -88,10 +91,11 @@ class Agent:
     def set_backend(self, backend, name, price):
         self.backend, self.backend_name, self.price = backend, name, price
 
-    def restore(self, messages, usage):
+    def restore(self, messages, usage, meta=None):
         """Принять историю из журнала. Команда, прерванная падением программы, закрывается результатом."""
         self.messages = messages
         self.usage.update(usage)
+        self.notes = list((meta or {}).get("notes") or [])
         last = messages[-1] if messages else None
         if last and last["role"] == "assistant" and isinstance(last["content"], list):
             calls = [b for b in last["content"] if b.get("type") == "tool_use"]
@@ -109,7 +113,8 @@ class Agent:
     def save(self):
         try:
             self.session.sync(self.messages, self.usage,
-                              {"backend": self.backend_name, "model": getattr(self.backend, "model", "")})
+                              {"backend": self.backend_name, "model": getattr(self.backend, "model", ""),
+                               "notes": list(self.notes)})   # копия: иначе sync увидит уже изменённый список
             self._save_failed = False
         except OSError as e:
             if not self._save_failed:             # одно сообщение, а не на каждый шаг
@@ -119,6 +124,7 @@ class Agent:
     # --- сессии -----------------------------------------------------------
     def _reset_state(self):
         self.messages = []
+        self.notes = []
         self.usage.update({"in": 0, "out": 0, "ctx": 0})
         self._compact_asked = False
         self.reply_at = None
@@ -130,7 +136,7 @@ class Agent:
         messages, usage, meta = session.load()
         self._reset_state()
         self.session = session
-        self.restore(messages, usage)
+        self.restore(messages, usage, meta)
         return meta
 
     def new_session(self, name=None):
@@ -156,7 +162,7 @@ class Agent:
         try:
             child.sync(self.messages, dict(self.usage),
                        {"backend": self.backend_name, "model": getattr(self.backend, "model", ""),
-                        "forked_from": parent.name})
+                        "notes": list(self.notes), "forked_from": parent.name})
         except OSError as e:
             self.console.line(t("session.not_saved", error=e))
         return child
@@ -294,7 +300,8 @@ class Agent:
         while True:
             thoughts = []
             try:
-                reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", "")),
+                reply = self.backend.stream(prompt.build(os.getcwd(), getattr(self, "remember", ""),
+                                                          getattr(self, "notes", ())),
                                             self.messages if history is None else history,
                                             self.tools if self.tools is not None else tools.TOOLS,
                                             on_text=c.text,
@@ -345,9 +352,26 @@ class Agent:
             return
         raise error
 
-    def _reset_to(self, summary, steps, notes=()):
+    def keep_note(self, note):
+        """Запомнить реплику пользователя, сказанную по ходу работы: она уходит в системный промпт
+        каждого следующего запроса и переживает reset. -> True, если добавили."""
+        text = " ".join(note.split())[:MAX_NOTE_CHARS]
+        if not text:
+            return False
+        if text in self.notes:
+            self.console.line(t("notes.duplicate"))
+            return False
+        if len(self.notes) >= MAX_NOTES:
+            self.console.line(t("note.limit", n=MAX_NOTES))
+            return False
+        self.notes.append(text)
+        self.trace("note", text=text)
+        self.save()
+        return True
+
+    def _reset_to(self, summary, steps):
         self._compact_asked = self._refused_summary = False
-        self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps, notes)]
+        self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps)]
 
     def _mail(self):
         """Письма, адресованные этому агенту. Пустой ящик - пустая строка, лишних токенов нет."""
@@ -473,14 +497,14 @@ class Agent:
                                            "Call `reset` now with a summary of everything worth keeping.]")
                 full = 0.0                                  # дать модели ход на reset
             note = self.poll_note() if self.poll_note else ""
-            if note:                            # пользователь вставил слово посреди работы: модель увидит его со следующим шагом
-                self.trace("note", text=note[:2000])
+            if note:                            # пользователь вставил слово посреди работы: это полноценная реплика
+                self.keep_note(note)            # и она же с этого момента в системном промпте до конца сессии
                 # отдельный блок, а не хвост вывода команды: модель отличает указание от результата
                 results.append({"type": "text", "text": f"[user note, mid-task: {note}]"})
             if reset_to is not None:
                 # вывод команд из того же ответа и прошлый шаг переживают reset дословно
                 kept = compact.last_step(self.messages[:-1]) + compact.steps_of(reply.blocks, results, 6000)
-                self._reset_to(reset_to, kept, notes=[note] if note else ())
+                self._reset_to(reset_to, kept)
             else:
                 self.messages.append({"role": "user", "content": results})
                 if full and filled >= max(0.9, full + 0.1):

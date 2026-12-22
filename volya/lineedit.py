@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import time
 import unicodedata
 from dataclasses import dataclass
 from math import ceil
@@ -30,6 +31,10 @@ VK_BACK, VK_TAB, VK_RETURN, VK_ESCAPE = 0x08, 0x09, 0x0D, 0x1B
 VK_END, VK_HOME, VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN, VK_DELETE = 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E
 SHIFT, LCTRL, RCTRL, LALT, RALT = 0x10, 0x08, 0x04, 0x02, 0x01
 CTRL, ALT = LCTRL | RCTRL, LALT | RALT
+# Shift, Ctrl, Alt, Caps, Win, NumLock, ScrollLock: сами по себе не текст, а мисклик по ним -
+# не повод открывать приглашение заметки
+_MOD_KEYS = (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0x91)
+TIMEOUT = object()          # read_key: за отведённое время нажатий не было
 
 
 GHOST = "\x1b[90m"   # серое предложение в пустой строке ввода
@@ -504,6 +509,8 @@ class ConsoleReader:
         k.ReadConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
         k.PeekConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
         k.WriteConsoleInputW.argtypes = [w.HANDLE, ctypes.POINTER(RECORD), w.DWORD, ctypes.POINTER(w.DWORD)]
+        k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+        k.WaitForSingleObject.restype = w.DWORD
         self._saved = None
         self._queue = []
 
@@ -538,18 +545,27 @@ class ConsoleReader:
         k = rec.Event.Key
         return Key(k.wVirtualKeyCode, k.uChar if k.uChar != "\x00" else "", k.dwControlKeyState), k.wRepeatCount
 
-    def read_key(self):
-        """Блокирующее чтение следующего нажатия (только нажатие, не отпускание)."""
+    def read_key(self, timeout=None):
+        """Следующее нажатие (только нажатие, не отпускание).
+
+        Без timeout ждёт сколько угодно; с timeout возвращает TIMEOUT, если за это время
+        нажатий не было.
+        """
         if self._queue:
             return self._queue.pop(0)
         ct = self.ct
         rec, n = self.RECORD(), ct.c_ulong()
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
+            if deadline is not None:
+                left = int(max(0.0, deadline - time.monotonic()) * 1000)
+                if self.k32.WaitForSingleObject(self.hin, left) != 0:      # WAIT_OBJECT_0: ввода нет
+                    return TIMEOUT
             self.k32.ReadConsoleInputW(self.hin, ct.byref(rec), 1, ct.byref(n))
             if rec.EventType != self.KEY_EVENT or not rec.Event.Key.bKeyDown:
                 continue
             key, repeat = self._key_from(rec)
-            if not key.ch and key.vk in (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0x90, 0x91):   # только модификаторы
+            if not key.ch and key.vk in _MOD_KEYS:                          # только модификаторы
                 continue
             if "\ud800" <= key.ch <= "\udbff":              # суррогатная пара: ждём вторую половину
                 low = self.read_key()
@@ -558,12 +574,21 @@ class ConsoleReader:
             return key
 
     def has_pending_keydown(self):
+        """Есть ли в очереди нажатие, которое стоит считать вводом (модификаторы не в счёт)."""
+        if self._queue:
+            return True
         ct = self.ct
         arr, n = (self.RECORD * 64)(), ct.c_ulong()
         if not self.k32.PeekConsoleInputW(self.hin, arr, 64, ct.byref(n)):
             return False
-        return bool(self._queue) or any(arr[i].EventType == self.KEY_EVENT and arr[i].Event.Key.bKeyDown
-                                        for i in range(n.value))
+        for i in range(n.value):
+            ev = arr[i]
+            if ev.EventType != self.KEY_EVENT or not ev.Event.Key.bKeyDown:
+                continue
+            if not ev.Event.Key.uChar and ev.Event.Key.wVirtualKeyCode in _MOD_KEYS:
+                continue                        # Shift/Ctrl/Alt/Win: мисклик, а не текст
+            return True
+        return False
 
     def inject(self, keys):
         """Кладёт нажатия в очередь ввода консоли (для самопроверки)."""
@@ -649,7 +674,12 @@ class PosixReader:
                 break
         return seq
 
-    def read_key(self):
+    def read_key(self, timeout=None):
+        if timeout is not None:
+            import select
+            ready = select.select([self._fd], [], [], timeout)[0]
+            if not ready:
+                return TIMEOUT
         raw = self._read1()
         if not raw:
             raise EOFError
@@ -734,8 +764,12 @@ class Reader:
     def rich(self):
         return self.console is not None
 
-    def read(self, prompt=PROMPT, ghost=""):
-        """Возвращает введённый текст; EOFError - пользователь вышел (Ctrl+C/Ctrl+D на пустой строке)."""
+    def read(self, prompt=PROMPT, ghost="", idle=None):
+        """Возвращает введённый текст; EOFError - пользователь вышел (Ctrl+C/Ctrl+D на пустой строке).
+
+        idle - сколько секунд ждать, пока буфер пуст; None - приглашение исчезло, ничего не введено.
+        Пока в буфере есть текст, ждём сколько угодно.
+        """
         if not self.console:
             return input(prompt)
         ed = Editor(self.history, self.completer, ghost)
@@ -746,7 +780,11 @@ class Reader:
             out.write(seq)
             out.flush()
             while True:
-                key = con.read_key()
+                key = con.read_key(idle if (idle is not None and not ed.buf.text) else None)
+                if key is TIMEOUT:                    # пусто и тишина: приглашение исчезает само
+                    out.write("\r\x1b[2K")
+                    out.flush()
+                    return None
                 if key is None:                       # клавиша без смысла для редактора (F1, Ctrl+Shift+...)
                     continue
                 paste = con.has_pending_keydown()
@@ -775,9 +813,14 @@ class Reader:
         return text
 
 
-def read_message(reader, prompt=PROMPT, ghost=""):
-    """Сообщение пользователя с поддержкой блока между тройными кавычками."""
-    text = reader.read(prompt, ghost)
+def read_message(reader, prompt=PROMPT, ghost="", idle=None):
+    """Сообщение пользователя с поддержкой блока между тройными кавычками.
+
+    idle - таймаут пустого приглашения (см. Reader.read); None - ничего не введено и не отправлено.
+    """
+    text = reader.read(prompt, ghost, idle)
+    if text is None:
+        return None
     stripped = text.strip()
     if not stripped.startswith('"""'):
         return text

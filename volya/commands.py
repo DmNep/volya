@@ -12,7 +12,7 @@ from . import __version__, config, skills
 from .i18n import t
 
 REGISTRY = {}       # имя -> (функция, краткое описание)
-BUILTIN_ALIASES = {"exit": "quit", "q": "quit", "h": "help", "?": "help", "co": "compact"}
+BUILTIN_ALIASES = {"exit": "quit", "q": "quit", "h": "help", "?": "help", "co": "compact", "n": "new"}
 NAME_RE = re.compile(r"^[\w?-]+$")
 
 
@@ -495,6 +495,47 @@ def _remember(app, args):
     app.remember = read_remember()
     c.line(t("remember.saved", path=str(target), n=len(arg)))
     c.line(t("remember.hint"))
+
+
+@command("notes")
+def _notes(app, args):
+    """Заметки сессии: реплики пользователя по ходу работы (уходят в системный промпт до конца сессии).
+    /notes - показать; /notes add <текст> - добавить; /notes del N - убрать одну; /notes clear - убрать все."""
+    a, c = app.agent, app.console
+    arg = args.strip()
+    low = arg.lower()
+    if not arg:
+        if not a.notes:
+            c.line(t("notes.empty"))
+            return
+        c.line(t("notes.head", n=len(a.notes)))
+        for i, note in enumerate(a.notes, 1):
+            c.line(f"  {i}. {note}")
+        c.line(t("notes.hint"))
+        return
+    if low in ("clear", "off", "-"):
+        a.notes = []
+        a.save()
+        c.line(t("notes.cleared"))
+        return
+    if low.startswith("del "):
+        try:
+            i = int(low.split()[1])
+        except (IndexError, ValueError):
+            i = 0
+        if not 1 <= i <= len(a.notes):
+            c.line(t("notes.bad"))
+            return
+        removed = a.notes.pop(i - 1)
+        a.save()
+        c.line(t("notes.removed", text=removed))
+        return
+    if low.startswith("add "):
+        text = arg.split(None, 1)[1].strip() if len(arg.split(None, 1)) > 1 else ""
+        if text and a.keep_note(text):
+            c.line(t("notes.added", text=" ".join(text.split())[:60]))
+        return
+    c.line(t("notes.bad"))
 
 
 @command("sound")

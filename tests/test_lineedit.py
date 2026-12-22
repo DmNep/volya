@@ -1,6 +1,8 @@
 from volya.tools import TOOL_NAME
 import tempfile
+import io
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from volya import lineedit as le
@@ -177,9 +179,11 @@ class FakeReader:
     def __init__(self, *lines):
         self.lines = list(lines)
         self.prompts = []
+        self.idles = []
 
-    def read(self, prompt, ghost=""):
+    def read(self, prompt, ghost="", idle=None):
         self.prompts.append(prompt)
+        self.idles.append(idle)
         return self.lines.pop(0)
 
 
@@ -198,6 +202,64 @@ class ReadMessageTests(unittest.TestCase):
     def test_block_text_on_opening_line(self):
         r = FakeReader('"""начало', 'конец"""')
         self.assertEqual(read_message(r), "начало\nконец")
+
+    def test_idle_timeout_means_nothing_was_typed(self):
+        r = FakeReader(None)
+        self.assertIsNone(read_message(r, "заметка> ", idle=8))
+        self.assertEqual(r.idles, [8])                 # таймаут дошёл до читалки только у первого приглашения
+
+
+class FakeCon:
+    """Подставная консоль для Reader.read: отдаёт заранее заданные клавиши и помнит таймауты."""
+
+    def __init__(self, keys):
+        self.keys = list(keys)
+        self.timeouts = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read_key(self, timeout=None):
+        self.timeouts.append(timeout)
+        if not self.keys:
+            return le.TIMEOUT
+        return self.keys.pop(0)
+
+    def has_pending_keydown(self):
+        return False                      # вставки из буфера тут нет
+
+
+class IdlePromptTests(unittest.TestCase):
+    """Пустое приглашение исчезает само; начатый текст висит сколько угодно."""
+
+    def prompt(self, keys):
+        r = object.__new__(le.Reader)
+        r.history, r.completer, r.console = le.History(), None, FakeCon(keys)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            result = r.read("заметка> ", idle=8)
+        return result, r.console.timeouts, out.getvalue()
+
+    def test_empty_buffer_times_out_and_clears_the_prompt(self):
+        result, timeouts, out = self.prompt([])
+        self.assertIsNone(result)
+        self.assertEqual(timeouts, [8])
+        self.assertIn("\x1b[2K", out)                  # приглашение стёрто
+
+    def test_typed_text_waits_as_long_as_it_takes(self):
+        keys = [le.Key(0, "п", 0), le.Key(le.VK_RETURN, "\r", 0)]
+        result, timeouts, _ = self.prompt(keys)
+        self.assertEqual(result, "п")
+        self.assertEqual(timeouts, [8, None])          # как только текст есть, таймаута нет
+
+    def test_erased_text_makes_the_prompt_time_out_again(self):
+        keys = [le.Key(0, "п", 0), le.Key(le.VK_BACK, "", 0)]
+        result, timeouts, _ = self.prompt(keys)
+        self.assertIsNone(result)
+        self.assertEqual(timeouts, [8, None, 8])       # стёр под ноль - снова ждём 8 секунд
 
 
 class RenderTests(unittest.TestCase):
