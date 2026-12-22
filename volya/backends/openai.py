@@ -8,8 +8,8 @@ import urllib.request
 
 from .. import images
 from ..i18n import t
-from .base import (BackendError, Reply, ThinkSplitter, _noop, open_stream, parse_args, sse_events,
-                   truncated)
+from .base import (BackendError, Reply, ThinkSplitter, _noop, fill_tps, open_stream, parse_args,
+                   sse_events, truncated)
 
 
 def _speed(value):
@@ -19,7 +19,7 @@ def _speed(value):
     return float(value)
 
 
-def to_openai(system, messages, vision=False):
+def to_openai(system, messages, vision=False, reasoning_history=False):
     """История в формате Anthropic -> сообщения chat/completions."""
     out = [{"role": "system", "content": system}]
     for m in messages:
@@ -27,10 +27,18 @@ def to_openai(system, messages, vision=False):
         if isinstance(c, str):
             if vision and m["role"] == "user":
                 c = images.openai_content(c)
-            out.append({"role": m["role"], "content": c})
+            msg = {"role": m["role"], "content": c}
+            if reasoning_history and m["role"] == "assistant":
+                msg["reasoning_content"] = m.get("reasoning_content", "") or ""
+            out.append(msg)
         elif m["role"] == "assistant":
             text = "".join(b["text"] for b in c if b["type"] == "text")
             msg = {"role": "assistant", "content": text or None}
+            if reasoning_history:
+                # DeepSeek требует вернуть reasoning_content всех прошлых assistant-сообщений,
+                # когда в запросе есть tools. Пустая строка тоже должна присутствовать.
+                msg["reasoning_content"] = "".join(
+                    b.get("thinking", "") for b in c if b.get("type") == "thinking")
             calls = [{"id": b["id"], "type": "function",
                       "function": {"name": b["name"], "arguments": json.dumps(b["input"], ensure_ascii=False)}}
                      for b in c if b["type"] == "tool_use"]
@@ -63,12 +71,17 @@ class OpenAIBackend:
         self.extra = {}
         self.effort = ""               # уровень размышления: передаётся как есть, пусто - не отправляется
         self.vision = False            # картинки вкладываются, только если профиль модели включил зрение
+        self.reasoning_history = False  # хранить reasoning_content и возвращать его (DeepSeek + tools)
 
     def describe(self):
         return f"{self.model or '?'} @ {self.base_url}"
 
     def _headers(self):
-        return {"authorization": "Bearer " + self.api_key} if self.api_key else {}
+        if not self.api_key:
+            return {}
+        if "openai.azure.com" in self.base_url.lower():
+            return {"api-key": self.api_key}       # Azure OpenAI ждёт api-key, а не Bearer
+        return {"authorization": "Bearer " + self.api_key}
 
     def prepare(self):
         """Если модель не задана, берём первую загруженную на сервере; заодно узнаём окно контекста."""
@@ -89,7 +102,7 @@ class OpenAIBackend:
             raise BackendError(t("backend.no_models", url=self.base_url, error=e)) from None
         if not self.context_override:
             meta = entry.get("meta") or {}
-            for value in (entry.get("context_length"), entry.get("max_model_len"),
+            for value in (entry.get("context_window"), entry.get("context_length"), entry.get("max_model_len"),
                           entry.get("max_context_length"), meta.get("n_ctx")):
                 if isinstance(value, int) and value > 0:
                     self.context = value
@@ -97,19 +110,33 @@ class OpenAIBackend:
 
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()
-        body = {"model": self.model, self.max_tokens_field: self.max_tokens, "stream": True,
+        body = {"model": self.model, "stream": True,
                 "stream_options": {"include_usage": True},
-                "messages": to_openai(system, messages, self.vision),
+                "messages": to_openai(system, messages, self.vision, self.reasoning_history),
                 "tools": [{"type": "function", "function": {
                     "name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
                     for t in tools]}
+        if self.max_tokens:
+            body[self.max_tokens_field] = self.max_tokens
         if self.temperature is not None:
             body["temperature"] = self.temperature
         body.update(self.extra)
         if self.effort:
             body["reasoning_effort"] = self.effort
-        text, calls = "", {}
-        splitter = ThinkSplitter(on_text, on_thinking) if self.think_tags else None
+        text, calls, thinking_parts = "", {}, []
+        ttft = None                       # секунды до первого содержательного чанка
+
+        def first_chunk():
+            nonlocal ttft
+            if ttft is None:
+                ttft = time.time() - t0
+
+        def emit_thinking(s):
+            if self.reasoning_history:
+                thinking_parts.append(s)
+            on_thinking(s)
+
+        splitter = ThinkSplitter(on_text, emit_thinking) if self.think_tags else None
         tokens_in = tokens_out = 0
         prompt_tps = decode_tps = None
         stop, done = "", False
@@ -129,14 +156,17 @@ class OpenAIBackend:
                     d = ch.get("delta") or {}
                     think = d.get("reasoning_content") or d.get("reasoning")
                     if think:
-                        on_thinking(think)
+                        first_chunk()
+                        emit_thinking(think)
                     if d.get("content"):
+                        first_chunk()
                         if splitter:
                             splitter.feed(d["content"])
                         else:
                             text += d["content"]
                             on_text(d["content"])
                     for tc in d.get("tool_calls") or []:
+                        first_chunk()
                         c = calls.setdefault(tc.get("index", 0), {"id": "", "name": "", "args": ""})
                         c["id"] = tc.get("id") or c["id"]
                         f = tc.get("function") or {}
@@ -152,9 +182,15 @@ class OpenAIBackend:
         if estimated:  # сервер не прислал usage -> грубая оценка
             tokens_in = len(json.dumps(body["messages"], ensure_ascii=False)) // 3
             tokens_out = (len(text) + sum(len(c["args"]) for c in calls.values())) // 3
-        blocks = [{"type": "text", "text": text}] if text else []
+        blocks = []
+        if self.reasoning_history and thinking_parts and (text or calls):
+            blocks.append({"type": "thinking", "thinking": "".join(thinking_parts)})
+        if text:
+            blocks.append({"type": "text", "text": text})
         for i in sorted(calls):
             c = calls[i]
             blocks.append({"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"],
                            "input": parse_args(c["args"])})
-        return Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated, prompt_tps, decode_tps)
+        reply = Reply(blocks, tokens_in, tokens_out, stop, time.time() - t0, estimated,
+                      prompt_tps, decode_tps)
+        return fill_tps(reply, ttft)

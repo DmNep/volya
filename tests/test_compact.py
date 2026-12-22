@@ -54,6 +54,16 @@ class PureTests(unittest.TestCase):
         history.append({"role": "user", "content": compact.COMPACT_PROMPT})
         self.assertEqual(compact.last_request(history), "почини склад")
 
+    def test_thinking_blocks_are_cut_by_compaction(self):
+        history = [{"role": "user", "content": "задача"},
+                   {"role": "assistant", "content": [{"type": "thinking", "thinking": "д" * 500},
+                                                     {"type": "text", "text": "ответ"}]}]
+        small = compact.shrink(history, (100, False))
+        thinking = small[1]["content"][0]["thinking"]
+        self.assertIn("cut", thinking)
+        self.assertLess(len(thinking), 500)
+        self.assertEqual(history[1]["content"][0]["thinking"], "д" * 500)   # исходник не изменён
+
 
 class ResetTests(Base):
     def run_ask(self, a, replies, text="почини склад", output="ВЫВОД-КОМАНДЫ"):

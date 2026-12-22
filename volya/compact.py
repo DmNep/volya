@@ -105,6 +105,8 @@ def _cut_block(block, limit):
     if block.get("type") == "tool_use":
         args = {k: cut(v, limit) if isinstance(v, str) else v for k, v in (block.get("input") or {}).items()}
         return {**block, "input": args}
+    if block.get("type") == "thinking":
+        return {**block, "thinking": cut(block.get("thinking") or "", limit)}
     key = "content" if block.get("type") == "tool_result" else "text"
     return {**block, key: cut(block[key], limit)} if isinstance(block.get(key), str) else block
 
@@ -130,6 +132,12 @@ def trim_old(messages, limit=1500):
     out = []
     for i, unit in enumerate(units):
         for m in unit:
-            old_result = i < len(units) - 2 and m["role"] == "user" and isinstance(m["content"], list)
-            out.append(_cut_message(m, limit) if old_result else m)
+            old = i < len(units) - 2
+            old_result = old and m["role"] == "user" and isinstance(m["content"], list)
+            old_thinking = old and m["role"] == "assistant" and isinstance(m["content"], list) and \
+                any(b.get("type") == "thinking" for b in m["content"])
+            if old_thinking:
+                out.append({**m, "content": [_cut_block(b, limit) for b in m["content"]]})
+            else:
+                out.append(_cut_message(m, limit) if old_result else m)
     return out

@@ -25,6 +25,20 @@
 
 Разбор той же недели: [статья на Хабре](https://habr.com/ru/articles/1119372/).
 
+## Первый шаг дипсика
+
+Сколько стоит сам харнесс — одно. Сколько стоит первое касание готового десктоп-харнесса — другое. Вот весь первый ход DeepSeek Harness desktop, модель deepseek-official/deepseek-flash, запрос: «Пинг». Два слова. Ход закончился ошибкой «Не удалось»:
+
+| Метрика | Значение |
+| --- | ---: |
+| Всего токенов | 15 437 |
+| Некешированный ввод | 15 389 |
+| Попадание в кэш | 0 |
+| Выход | 48 |
+| Время | 1 с / 15 с |
+| Скорость | 185 ток/с |
+
+Пятнадцать тысяч некешированного вводного токена на слово «Пинг» — это системный промпт, инструменты и контекст, которые харнесс вкладывает в модель до всякого дела. Модель ответила «Понг! Я на связи» за 48 токенов и всё равно не смогла завершить ход. Это входная цена, ещё до первой полезной задачи.
 ## Как это устроено
 
 - **Один рабочий инструмент — `powershell` / `bash`.** Команда выполняется в текущей папке. По таймауту и Ctrl+C убивается всё дерево процессов (Job Object на Windows, группа процессов на Linux и macOS). Вывод длиннее 20 000 символов усекается, а полный текст сохраняется в `~/.volya/out/`. Для серверов и долгих процессов `background=true`: запуск отдельным процессом, вывод в лог `~/.volya/jobs/`.
@@ -62,6 +76,17 @@ volya
 ```
 
 (В PowerShell: `$env:VOLYA_BASE_URL = "http://127.0.0.1:8094/v1"`.)
+
+### DeepSeek API
+
+DeepSeek API встроен: положите токен с platform.deepseek.com в `DEEPSEEK_API_KEY` и запустите:
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-..."
+volya -b deepseek
+```
+
+Модель по умолчанию — `deepseek-flash`; другая — `volya -b deepseek -m deepseek-v4-pro`. Если в `config.toml` нет `default` и нет `ANTHROPIC_API_KEY`, одного `DEEPSEEK_API_KEY` достаточно, чтобы `deepseek` стал бэкендом по умолчанию. Цепочку размышлений DeepSeek отдаёт в `reasoning_content`; Воля хранит её в истории сессии и возвращает в следующих запросах, потому что DeepSeek отклоняет запросы с инструментами без неё. Встроенный бэкенд не передаёт `max_tokens` — действует умолчание DeepSeek (64K в режиме размышлений); переопределите его в `[backend.deepseek]` или управляйте усилием через `/effort`.
 
 Задачи можно прогонять одной сессией из файла: `volya --queue tasks.txt` — по строке на задачу (`#` — комментарий), `--queue @файл.txt` — весь файл как одна задача. Каждый следующий видит контекст предыдущих.
 
@@ -170,25 +195,33 @@ temperature = 0.2
 
 ## Провайдеры
 
-Подходит любой сервер с OpenAI-совместимым API (`kind = "openai"`) и Anthropic API (`kind = "anthropic"`):
+Два десятка облачных сервисов встроены: их список с переменными для ключа печатает `volya --providers`, бэкенд выбирается флагом `-b имя`, модель — `-m`. Без `default` в `config.toml` основным становится первый по списку, у которого есть ключ.
+
+```powershell
+$env:DEEPSEEK_API_KEY = "sk-..."
+volya -b deepseek                            # модель по умолчанию
+volya -b openrouter -m поставщик/модель      # у агрегаторов модель задаётся вручную
+```
+
+Встроены: `anthropic`, `deepseek`, `openai`, `gemini`, `openrouter`, `xai`, `groq`, `mistral`, `perplexity`, `together`, `fireworks`, `deepinfra`, `cerebras`, `nebius`, `sambanova`, `hyperbolic`, `moonshot`, `zhipu`, `dashscope`, `minimax`, `stepfun`, `ollama`, `github`, `nvidia`, `cohere`, `siliconflow`, `novita` — адреса, переменные и модели по умолчанию в [docs/config.md](https://github.com/DmNep/volya/blob/master/docs/config.md).
+
+Остальное подключается вручную — любой сервер с OpenAI-совместимым API (`kind = "openai"`) и Anthropic API (`kind = "anthropic"`):
 
 ```toml
-[backend.openrouter]
+[backend.myproxy]
 kind = "openai"
-base_url = "https://openrouter.ai/api/v1"
+base_url = "https://.../v1"
 model = "..."                    # имя модели из каталога сервиса
-api_key_env = "OPENROUTER_API_KEY"
+api_key_env = "MYPROXY_API_KEY"
 ```
 
 | Сервис | `base_url` |
 | --- | --- |
-| OpenRouter | `https://openrouter.ai/api/v1` |
-| DeepSeek | `https://api.deepseek.com/v1` |
-| OpenAI | `https://api.openai.com/v1` |
 | Ollama (локально) | `http://127.0.0.1:11434/v1` |
 | LM Studio (локально) | `http://127.0.0.1:1234/v1` |
+| Azure OpenAI | `https://<ресурс>.openai.azure.com/openai/v1` (ключ уходит заголовком `api-key`) |
 
-Облачные сервисы из таблицы с Volya ещё не проверялись: проверьте свой командой `volya -b имя --probe`.
+Свой `[backend.имя]` заменяет встроенный бэкенд с тем же именем. AWS Bedrock и Google Vertex не OpenAI-совместимы: их подключают через прокси вроде LiteLLM. Проверить любой бэкенд: `volya -b имя --probe`, встроенный — со своим ключом.
 
 ## Свои слэш-команды
 
@@ -200,7 +233,7 @@ Markdown-файл в `~/.volya/commands/` или `.volya/commands/` проект
 
 | Переменная | Назначение |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | ключ Anthropic |
+| `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, ... | ключ встроенного провайдера: включает его бэкенд; весь список — `volya --providers` |
 | `VOLYA_BASE_URL` | URL OpenAI-совместимого сервера (включает бэкенд `local`) |
 | `VOLYA_API_KEY` | Bearer-ключ для такого сервера, если нужен |
 | `VOLYA_MODEL` | модель (для локального сервера по умолчанию — первая загруженная) |

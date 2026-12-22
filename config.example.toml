@@ -2,7 +2,7 @@
 default = "strata"
 # undo = true                    # откат хода (/undo): снимок папки перед каждым ходом
 # autocompact = 0.8              # порог просьбы к модели сделать reset; по умолчанию выключено - чистит сама модель, аварийное сжатие и так есть
-# speed = true                   # в счётчике: скорость чтения промпта и генерации, если сервер их прислал
+# speed = true                   # в счётчике: скорость чтения промпта и генерации; сервер не прислал - оценка по времени с '~'
 sound = false                 # звук после ответа? см. /sound
 # lang = "en"                    # язык сообщений: en, ru, auto (по умолчанию - язык Windows)
 
@@ -18,17 +18,24 @@ model = "claude-sonnet-5-5"
 api_key_env = "ANTHROPIC_API_KEY"
 price = [3, 15]                  # $ за 1M токенов (вход, выход) - только для счётчика
 
-# Облачные сервисы с OpenAI-совместимым API: тот же kind = "openai". Ключ - в переменной окружения.
+# Два десятка облачных провайдеров уже встроены: список с переменными для ключа печатает
+# `volya --providers`. Свой [backend.имя] ниже заменяет встроенный бэкенд с тем же именем.
+# Остальные сервисы с OpenAI-совместимым API: тот же kind = "openai", ключ - в переменной окружения.
 # [backend.openrouter]           # сотни моделей по одному ключу
 # kind = "openai"
 # base_url = "https://openrouter.ai/api/v1"
 # model = "..."                  # имя из каталога сервиса, например поставщик/модель
 # api_key_env = "OPENROUTER_API_KEY"
+# DeepSeek API встроен: DEEPSEEK_API_KEY + `volya -b deepseek` (по умолчанию deepseek-flash).
+# Свой [backend.deepseek] заменяет встроенный; для официального API нужен reasoning_history:
 # [backend.deepseek]
 # kind = "openai"
-# base_url = "https://api.deepseek.com/v1"
-# model = "..."
+# base_url = "https://api.deepseek.com"
+# model = "deepseek-v4-pro"
 # api_key_env = "DEEPSEEK_API_KEY"
+# reasoning_history = true       # DeepSeek thinking + tools: хранить и возвращать reasoning_content
+# think_tags = false
+# max_tokens = 0                 # 0 - не отправлять, действует умолчание сервера
 # [backend.openai]
 # kind = "openai"
 # base_url = "https://api.openai.com/v1"
@@ -45,6 +52,7 @@ price = [3, 15]                  # $ за 1M токенов (вход, выхо�
 # temperature = 0.2
 # effort = "low"                # уровень размышления (то же меняет /effort)
 # think_tags = true              # показывать <think>...</think> как размышления
+# reasoning_history = true       # DeepSeek API: хранить и возвращать reasoning_content (при tools обязателен)
 # vision = true                  # вкладывать картинки из строки ввода (файл до 1,5 МБ); без этого уходит только путь
 # retry_empty = 1                # сколько раз повторить пустой ответ
 # price = [0, 0]

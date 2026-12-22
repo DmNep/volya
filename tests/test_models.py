@@ -15,6 +15,7 @@ from volya.tools import TOOL_NAME
 from volya.backends import AnthropicBackend, OpenAIBackend, make
 from volya.backends.base import ThinkSplitter
 from volya.cli import App, build_agent
+from volya.session import Session
 
 from . import fakeserver as fs
 from .helpers import Base
@@ -97,6 +98,65 @@ top_k = 5
         cfg.backends["local"] = config.BackendSpec("local", "openai", base_url=self.srv.url + "/v1")
         commands.dispatch(app, "/model claude-x")
         self.assertEqual(app.agent.context_max, 999)
+
+
+class DeepSeekTests(Base):
+    def test_builtin_backend_uses_bearer_token_and_deepseek_profile(self):
+        os.environ["DEEPSEEK_API_KEY"] = "sk-test"
+        self.srv.models = [{"id": "deepseek-flash", "context_window": 1000000}]
+        cfg = config.load()
+        cfg.backends["deepseek"].base_url = self.srv.url
+        a = build_agent(cfg, "deepseek", None, self.console, mock.Mock())
+        self.assertEqual(a.backend.api_key, "sk-test")
+        self.assertEqual(a.backend.context, 1000000)
+        self.assertTrue(a.backend.reasoning_history)
+        self.assertFalse(a.backend.think_tags)
+        self.assertEqual(a.backend.max_tokens, 0)
+        self.srv.replies.append(fs.openai_text("ok", reasoning="думаю"))
+        a.backend.stream("s", [{"role": "user", "content": "hi"}], tools.TOOLS)
+        path, body, headers = self.srv.requests[0]
+        self.assertEqual({k.lower(): v for k, v in headers.items()}.get("authorization"), "Bearer sk-test")
+        self.assertNotIn("max_tokens", body)                 # действует умолчание DeepSeek
+        snippet = probe.suggestion("mine", a.backend)
+        self.assertIn("reasoning_history = true", snippet)
+        self.assertIn("max_tokens = 0", snippet)
+
+    def test_thinking_is_saved_and_replayed_across_agent_steps(self):
+        a = self.openai_agent()
+        a.backend.reasoning_history = True
+        a.backend.max_tokens = 0
+        self.srv.replies += [
+            fs.openai_tool(TOOL_NAME, json.dumps({"command": "Get-Date"}), reasoning="думаю про команду"),
+            fs.openai_text("Готово", reasoning="итог размышлений"),
+        ]
+        with mock.patch.object(tools, "run_command", return_value="готово\n[exit 0]"):
+            self.assertTrue(a.ask("сделай"))
+        self.assertEqual(a.messages[1]["content"][0],
+                         {"type": "thinking", "thinking": "думаю про команду"})
+        sent = self.srv.requests[1][1]["messages"]
+        assistant = next(m for m in sent if m["role"] == "assistant")
+        self.assertEqual(assistant["reasoning_content"], "думаю про команду")
+        self.assertIn("tool_calls", assistant)
+        self.assertEqual(a.last_answer(), "Готово")
+        saved = Session(a.session.name).load()[0]
+        self.assertEqual(saved[1]["content"][0]["thinking"], "думаю про команду")
+
+    def test_probe_replays_thinking_when_tools_are_present(self):
+        be = OpenAIBackend(self.srv.url + "/v1", "deepseek-flash")
+        be.reasoning_history = True
+        replies = [
+            fs.openai_text("OK", reasoning="первое размышление"),
+            fs.openai_tool(TOOL_NAME, json.dumps({"command": probe.COMMAND}), reasoning="выберу инструмент"),
+            fs.openai_text("4721", reasoning="последнее размышление"),
+        ]
+        self.srv.replies += replies
+        lines = []
+        self.assertTrue(probe.run(be, lines.append), "\n".join(lines))
+        last_messages = self.srv.requests[-1][1]["messages"]
+        assistants = [m for m in last_messages if m["role"] == "assistant"]
+        self.assertTrue(assistants)
+        self.assertTrue(all(isinstance(m.get("reasoning_content"), str) for m in assistants))
+        self.assertEqual([m["reasoning_content"] for m in assistants], ["выберу инструмент"])
 
 
 class ThinkTagTests(unittest.TestCase):

@@ -85,5 +85,10 @@ def suggestion(name, backend):
     if backend.kind == "openai":
         lines.append(f'base_url = "{backend.base_url}"')
     lines.append(f'model = "{backend.model}"')
+    if getattr(backend, "reasoning_history", False):
+        lines.append("reasoning_history = true")
+        lines.append("think_tags = false")
+        if not getattr(backend, "max_tokens", 0):
+            lines.append("max_tokens = 0")
     lines.append(f"context = {backend.context}" if backend.context else t("probe.silent_window"))
     return "\n".join(lines)

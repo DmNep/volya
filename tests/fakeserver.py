@@ -53,11 +53,14 @@ def openai_text(text, reasoning="", usage=(10, 5), timings=None):
     return ev
 
 
-def openai_tool(name, args_json, cid="call_1", usage=(10, 5)):
+def openai_tool(name, args_json, cid="call_1", usage=(10, 5), reasoning=""):
     mid = len(args_json) // 2
-    ev = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": cid, "function": {"name": name, "arguments": args_json[:mid]}}]}}]},
-          {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": args_json[mid:]}}]}}]},
-          {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
+    ev = []
+    if reasoning:
+        ev.append({"choices": [{"delta": {"reasoning_content": reasoning}}]})
+    ev += [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": cid, "function": {"name": name, "arguments": args_json[:mid]}}]}}]},
+           {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": args_json[mid:]}}]}}]},
+           {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
     if usage:
         ev.append({"choices": [], "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1]}})
     return ev

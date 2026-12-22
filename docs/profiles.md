@@ -11,16 +11,19 @@
 
 | Поле | По умолчанию | Назначение |
 | --- | --- | --- |
-| `max_tokens` | 8192 | предел ответа |
+| `max_tokens` | 8192 | предел ответа; `0` — не отправлять поле, действует умолчание сервера |
 | `temperature` | не отправляется | температура |
 | `cache` | `true` у Claude | кэш промпта (Anthropic) |
-| `think_tags` | `true` у Qwen, DeepSeek, GLM, Kimi | `<think>...</think>` в начале ответа считать размышлениями |
+| `think_tags` | `true` у Qwen, DeepSeek, GLM, Kimi | `<think>...</think>` в начале ответа считать размышлениями (для локальных серверов) |
+| `reasoning_history` | `false` | хранить `reasoning_content` в истории и возвращать его в следующих запросах; нужно DeepSeek API, когда в запросе есть `tools` |
 | `retry_empty` | 1 у локальных семейств | сколько раз повторить пустой ответ |
 | `max_tokens_field` | `max_tokens`; `max_completion_tokens` у новых GPT | имя поля предела |
 | `effort` | не отправляется | уровень размышления; уходит как `reasoning_effort` (OpenAI-совместимые) или `output_config.effort` (Anthropic) |
 | `extra` | `{}` | любые дополнительные поля запроса |
 
 В `[profile."маска"]` можно задать ещё `context` и `price`.
+
+Встроенный бэкенд `deepseek` сам включает `reasoning_history = true`, `think_tags = false` и `max_tokens = 0`: официальный DeepSeek присылает размышления отдельным полем, а лимит ответа в режиме размышлений оставляет на усмотрение сервера.
 
 ```toml
 [profile."qwen*"]

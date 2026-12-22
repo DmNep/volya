@@ -1,7 +1,9 @@
 import json
 import unittest
+from unittest import mock
 
-from volya.backends import AnthropicBackend, BackendError, OpenAIBackend, make
+from volya.backends import AnthropicBackend, BackendError, OpenAIBackend, base, make
+from volya.backends.base import Reply
 from volya.backends.openai import to_openai
 from volya.config import BackendSpec
 from volya.tools import TOOLS
@@ -58,6 +60,19 @@ class AnthropicTests(Base):
             self.be().stream("s", [], TOOLS)
         self.assertTrue(cm.exception.retryable)
 
+    def test_foreign_thinking_blocks_are_not_sent(self):
+        self.srv.replies.append(fs.anthropic_text("ок"))
+        messages = [
+            {"role": "user", "content": "x"},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "секрет"},
+                                               {"type": "text", "text": "ответ"}]},
+            {"role": "user", "content": "дальше"},
+        ]
+        self.be().stream("s", messages, TOOLS)
+        sent = self.srv.requests[0][1]["messages"]
+        self.assertEqual(sent[1]["content"], [{"type": "text", "text": "ответ"}])
+        self.assertEqual(messages[1]["content"][0]["type"], "thinking")   # исходная история не изменена
+
     def test_unreachable_server(self):
         be = AnthropicBackend("m", "k", "http://127.0.0.1:1")
         with self.assertRaises(BackendError) as cm:
@@ -80,7 +95,8 @@ class OpenAITests(Base):
                              on_thinking=think.append)
         self.assertEqual((think, text), (["думаю"], ["Готово"]))
         self.assertEqual((r.tokens_in, r.tokens_out, r.stop_reason), (30, 4, "stop"))
-        self.assertEqual((r.prompt_tps, r.decode_tps), (None, None))
+        self.assertEqual((r.prompt_tps, r.decode_tps), (None, None))      # ответ мгновенный: и оценить не по чему
+        self.assertFalse(r.tps_estimated)
         path, body, _ = self.srv.requests[0]
         self.assertEqual(path, "/v1/chat/completions")
         self.assertEqual(body["messages"][0], {"role": "system", "content": "sys"})
@@ -92,12 +108,50 @@ class OpenAITests(Base):
             timings={"prompt_per_second": 1500.4, "predicted_per_second": 42.2, "prompt_n": 80}))
         r = self.be().stream("s", [], TOOLS)
         self.assertEqual((r.prompt_tps, r.decode_tps), (1500.4, 42.2))
+        self.assertFalse(r.tps_estimated)                   # замер сервера, а не наша оценка
 
     def test_tool_call_arguments_in_chunks(self):
         self.srv.replies.append(fs.openai_tool(TOOL_NAME, json.dumps({"command": "Get-Date"})))
         r = self.be().stream("s", [], TOOLS)
         self.assertEqual(r.blocks, [{"type": "tool_use", "id": "call_1", "name": TOOL_NAME,
                                      "input": {"command": "Get-Date"}}])
+
+    def test_reasoning_history_is_stored_and_replayed_with_tool_calls(self):
+        self.srv.replies.append(fs.openai_tool(TOOL_NAME, json.dumps({"command": "Get-Date"}),
+                                               reasoning="сначала подумаю"))
+        be = self.be()
+        be.reasoning_history = True
+        messages = [{"role": "user", "content": "hi"}]
+        r = be.stream("s", messages, TOOLS)
+        self.assertEqual(r.blocks[0], {"type": "thinking", "thinking": "сначала подумаю"})
+        self.assertEqual(r.blocks[1]["type"], "tool_use")
+        messages += [
+            {"role": "assistant", "content": r.blocks},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "ok"}]},
+        ]
+        self.srv.replies.append(fs.openai_text("готово"))
+        be.stream("s", messages, TOOLS)
+        sent = self.srv.requests[1][1]["messages"]
+        assistant = next(m for m in sent if m["role"] == "assistant")
+        self.assertEqual(assistant["reasoning_content"], "сначала подумаю")
+        self.assertIn("tool_calls", assistant)
+
+    def test_reasoning_history_puts_an_empty_key_into_old_assistant_messages(self):
+        self.srv.replies.append(fs.openai_text("ok"))
+        be = self.be()
+        be.reasoning_history = True
+        be.stream("s", [{"role": "user", "content": "x"},
+                        {"role": "assistant", "content": "старый ответ"},
+                        {"role": "user", "content": "y"}], TOOLS)
+        sent = self.srv.requests[0][1]["messages"]
+        self.assertEqual(sent[2]["reasoning_content"], "")
+
+    def test_azure_openai_gets_api_key_header_instead_of_bearer(self):
+        azure = OpenAIBackend("https://my-resource.openai.azure.com/openai/v1", "m", "secret")
+        self.assertEqual(azure._headers(), {"api-key": "secret"})
+        self.assertEqual(OpenAIBackend("https://api.deepseek.com", "m", "secret")._headers(),
+                         {"authorization": "Bearer secret"})
+        self.assertEqual(OpenAIBackend("https://api.groq.com/openai/v1", "m", "")._headers(), {})
 
     def test_invalid_arguments_marker(self):
         self.srv.replies.append(fs.openai_tool(TOOL_NAME, '{"command": "x'))
@@ -133,6 +187,63 @@ class OpenAITests(Base):
         self.assertEqual(m[2]["tool_calls"][0]["function"]["arguments"], '{"command": "ls"}')
         self.assertEqual(m[2]["content"], "ок")
         self.assertEqual(m[3], {"role": "tool", "tool_call_id": "c1", "content": "file.txt"})
+        self.assertNotIn("reasoning_content", m[2])             # без reasoning_history поле не добавляется
+
+
+class clock_at:
+    """Подставные часы: time() отдаёт заданные значения, потом держит последнее."""
+
+    def __init__(self, *values):
+        self.values = list(values)
+
+    def time(self):
+        return self.values.pop(0) if len(self.values) > 1 else self.values[0]
+
+
+class EstimatedSpeedTests(Base):
+    """Сервер не прислал timings: скорость чтения и генерации считаем по времени до первого чанка."""
+
+    def test_speeds_are_estimated_from_ttft(self):
+        r = Reply(tokens_in=1000, tokens_out=50, latency_s=3.0)
+        base.fill_tps(r, 1.0)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (1000.0, 25.0))
+        self.assertTrue(r.tps_estimated)
+
+    def test_instant_reply_has_no_speeds(self):
+        r = Reply(tokens_in=1000, tokens_out=50, latency_s=0.05)
+        base.fill_tps(r, 0.01)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (None, None))
+        self.assertFalse(r.tps_estimated)
+
+    def test_reply_in_one_chunk_has_no_generation_speed(self):
+        r = Reply(tokens_in=1000, tokens_out=50, latency_s=1.0)
+        base.fill_tps(r, 0.99)                             # всё пришло одним куском в самом конце
+        self.assertAlmostEqual(r.prompt_tps, 1000 / 0.99)
+        self.assertIsNone(r.decode_tps)
+
+    def test_server_speeds_win_and_estimated_tokens_give_nothing(self):
+        r = Reply(tokens_in=1000, tokens_out=50, latency_s=3.0, prompt_tps=1500.0, decode_tps=42.0)
+        base.fill_tps(r, 1.0)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (1500.0, 42.0))
+        self.assertFalse(r.tps_estimated)
+        r = Reply(tokens_in=300, tokens_out=100, latency_s=3.0, estimated=True)
+        base.fill_tps(r, 1.0)                              # токены на глаз -> и скорости не показываем
+        self.assertEqual((r.prompt_tps, r.decode_tps), (None, None))
+        self.assertFalse(r.tps_estimated)
+
+    def test_openai_backend_estimates_speeds_without_timings(self):
+        self.srv.replies.append(fs.openai_text("ок", usage=(100, 20)))
+        with mock.patch("volya.backends.openai.time", clock_at(0.0, 1.0, 3.0)):
+            r = OpenAIBackend(self.srv.url + "/v1", "fake-model").stream("s", [], TOOLS)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (100.0, 10.0))
+        self.assertTrue(r.tps_estimated)
+
+    def test_anthropic_backend_estimates_speeds_without_timings(self):
+        self.srv.replies.append(fs.anthropic_text("ок", tin=100, tout=20))
+        with mock.patch("volya.backends.anthropic.time", clock_at(0.0, 1.0, 3.0)):
+            r = AnthropicBackend("fake-model", "secret", self.srv.url).stream("s", [], TOOLS)
+        self.assertEqual((r.prompt_tps, r.decode_tps), (100.0, 10.0))
+        self.assertTrue(r.tps_estimated)
 
 
 class ParseArgsTests(unittest.TestCase):

@@ -9,7 +9,7 @@ from fnmatch import fnmatch
 
 DEFAULTS = {"max_tokens": 8192, "temperature": None, "cache": False, "think_tags": False,
             "retry_empty": 0, "max_tokens_field": "max_tokens", "effort": "", "extra": {},
-            "vision": False}
+            "vision": False, "reasoning_history": False}
 KEYS = tuple(DEFAULTS)
 
 _LOCAL = {"think_tags": True, "retry_empty": 1}

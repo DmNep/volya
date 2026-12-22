@@ -37,6 +37,30 @@ class Reply:
     estimated: bool = False          # токены оценены, сервер usage не прислал
     prompt_tps: float | None = None  # скорость чтения промпта, ток/с; нет, если сервер не прислал
     decode_tps: float | None = None  # скорость генерации, ток/с; нет, если сервер не прислал
+    tps_estimated: bool = False      # скорости оценены по времени: сервер timings не прислал
+
+
+MIN_READ_S = 0.1     # короче таймер шумит: скорость чтения промпта не измерить
+MIN_GEN_S = 0.2      # короче сервер отдал ответ одним куском: генерации как таковой нет
+
+
+def fill_tps(reply, ttft):
+    """Скорости, которых сервер не прислал, оценить по времени до первого содержательного чанка.
+
+    ttft - секунды от запроса до первого чанка (None - не измерено). read - все входящие
+    токены делить на ttft, gen - исходящие делить на остаток задержки. Оценка грубая: в ttft
+    входят сеть и очередь, а у DeepSeek и Anthropic во входящих токенах есть кэш, прочитанный
+    почти мгновенно, поэтому reply.tps_estimated = True и счётчик печатает её с '~'.
+    """
+    if reply.estimated or reply.prompt_tps or reply.decode_tps or ttft is None:
+        return reply
+    gen_s = reply.latency_s - ttft
+    if ttft > 0 and ttft >= MIN_READ_S and reply.tokens_in:
+        reply.prompt_tps = reply.tokens_in / ttft
+    if gen_s > 0 and gen_s >= MIN_GEN_S and reply.tokens_out >= 2:
+        reply.decode_tps = reply.tokens_out / gen_s
+    reply.tps_estimated = bool(reply.prompt_tps or reply.decode_tps)
+    return reply
 
 
 def truncated():

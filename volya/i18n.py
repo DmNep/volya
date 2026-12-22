@@ -46,8 +46,10 @@ Volya needs a model. Pick either way and run volya again (lines are for PowerShe
 Local model, no key needed (LM Studio, Ollama, llama.cpp or any OpenAI-compatible server):
   $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # address of your server
 
-Anthropic cloud, needs an API key (platform.claude.com):
-  set ANTHROPIC_API_KEY=sk-ant-...
+Cloud with a token: volya --providers lists every built-in one (Anthropic, DeepSeek, OpenAI,
+Gemini, Groq, Mistral, OpenRouter, xAI, Kimi, GLM, Qwen and more). For example DeepSeek:
+  $env:DEEPSEEK_API_KEY = "sk-..."
+  volya -b deepseek
 
 These variables last for the current window. To avoid setting them every time, describe a backend in
 {path}
@@ -57,8 +59,10 @@ Volya нужна модель. Выберите любой путь и запу�
 Локальная модель, ключ не нужен (LM Studio, Ollama, llama.cpp и любой OpenAI-совместимый сервер):
   $env:VOLYA_BASE_URL = "http://127.0.0.1:1234/v1"     # адрес вашего сервера
 
-Облако Anthropic, нужен ключ API (platform.claude.com):
-  set ANTHROPIC_API_KEY=sk-ant-...
+Облако с токеном: `volya --providers` печатает всех встроенных (Anthropic, DeepSeek, OpenAI,
+Gemini, Groq, Mistral, OpenRouter, xAI, Kimi, GLM, Qwen и другие). Например DeepSeek:
+  $env:DEEPSEEK_API_KEY = "sk-..."
+  volya -b deepseek
 
 Переменные действуют в текущем окне. Чтобы не задавать их каждый раз, опишите бэкенд в
 {path}
@@ -67,6 +71,10 @@ Volya нужна модель. Выберите любой путь и запу�
     "banner": ("[{backend}: {model} | session {session}{extra}]", "[{backend}: {model} | сессия {session}{extra}]"),
     "model.current": ("current: {backend} ({model})", "текущий: {backend} ({model})"),
     "model.backends": ("backends: {names}", "бэкенды: {names}"),
+    "providers.title": ("built-in cloud providers (* - the key is in the environment): -b NAME, key from the variable",
+                        "встроенные облачные провайдеры (* - ключ есть в окружении): -b ИМЯ, ключ из переменной"),
+    "providers.hint": ('Any other server: [backend.NAME] in config.toml. Azure OpenAI: kind = "openai" and its own base_url. Model: -m ID.',
+                       'Любой другой сервер: [backend.ИМЯ] в config.toml. Azure OpenAI: kind = "openai" и свой base_url. Модель: -m ID.'),
     "effort.current": ("thinking level: {level}", "уровень размышления: {level}"),
     "effort.set": ("thinking level: {level} (the server checks it on the next request)",
                    "уровень размышления: {level} (сервер проверит его при следующем запросе)"),
@@ -117,6 +125,8 @@ Volya нужна модель. Выберите любой путь и запу�
                      "остановить ход после этого числа обращений к модели"),
     "cli.no_subagents": ("do not give the subagent tool (subagents cannot nest)",
                          "не выдавать инструмент subagent (субагенты не вкладываются)"),
+    "cli.providers": ("list the built-in cloud providers and their key variables, then exit",
+                      "показать встроенных облачных провайдеров и их переменные с ключом, затем выйти"),
     "cli.probe": ("check the server of the selected backend and exit",
                   "проверить сервер выбранного бэкенда и выйти"),
     "cli.backend": ("backend name from config.toml", "имя бэкенда из config.toml"),
@@ -188,8 +198,8 @@ Volya нужна модель. Выберите любой путь и запу�
     "help.keys": ('  Shift+Enter - new line, Enter - send, """ - text block, Tab - complete a command',
                   '  Shift+Enter - новая строка, Enter - отправить, """ - блок текста, Tab - дополнить команду'),
     "meter.speed": (" | last reply {tps:.1f} tok/s", " | последний ответ {tps:.1f} ток/с"),
-    "meter.read": ("read {tps:.0f}", "read {tps:.0f}"),
-    "meter.gen": ("gen {tps:.0f} tok/s", "gen {tps:.0f} tok/s"),
+    "meter.read": ("read {approx}{tps:.0f}", "read {approx}{tps:.0f}"),
+    "meter.gen": ("gen {approx}{tps:.0f} tok/s", "gen {approx}{tps:.0f} tok/s"),
     "meter.history": ("[messages in history: {n} | session: {session}{speed}]",
                       "[сообщений в истории: {n} | сессия: {session}{speed}]"),
     "clear.done": ("[history cleared]", "[история очищена]"),
@@ -251,7 +261,7 @@ Volya нужна модель. Выберите любой путь и запу�
     # --- бэкенды ---
     "backend.no_url": ("backend {name}: base_url is not set", "backend {name}: не задан base_url"),
     "backend.kind": ("backend {name}: unknown kind {kind!r}", "backend {name}: неизвестный kind {kind!r}"),
-    "backend.no_key": ("ANTHROPIC_API_KEY is not set", "не задан ANTHROPIC_API_KEY"),
+    "backend.no_key_env": ("{var} is not set", "не задан {var}"),
     "backend.cut": ("the response stream ended before completion", "поток ответа оборван до завершения"),
     "backend.unreachable": ("server is unreachable ({url}): {reason}", "сервер недоступен ({url}): {reason}"),
     "backend.network": ("network error ({url}): {error}", "сетевая ошибка ({url}): {error}"),

@@ -56,15 +56,16 @@ class Agent:
                 f"{money}{rates} | {int(spent)}s]")
 
     def rates(self):
-        """Скорости последнего ответа. Пусто, если сервер их не прислал."""
+        """Скорости последнего ответа. Пусто, если их нет совсем: сервер не прислал, а оценить не по чему."""
         reply = self.last_reply
         if reply is None:
             return ""
         parts = []
+        approx = "~" if reply.tps_estimated else ""      # оценка по времени, а не замер сервера
         if reply.prompt_tps:
-            parts.append(t("meter.read", tps=reply.prompt_tps))
+            parts.append(t("meter.read", tps=reply.prompt_tps, approx=approx))
         if reply.decode_tps:
-            parts.append(t("meter.gen", tps=reply.decode_tps))
+            parts.append(t("meter.gen", tps=reply.decode_tps, approx=approx))
         return (" | " + " ".join(parts)) if parts else ""
 
     @property

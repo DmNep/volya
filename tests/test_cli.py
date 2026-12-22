@@ -51,6 +51,11 @@ class FirstRunTests(CliBase):
             f.write("undo = false" + chr(10))
         self.assertIn("не задан ANTHROPIC_API_KEY", self.main("-p", "x")[1])
 
+    def test_hint_points_to_providers_list(self):
+        code, out = self.main("-p", "привет")
+        self.assertEqual(code, 1)
+        self.assertIn("--providers", out)
+
     def test_no_hint_when_key_is_set(self):
         os.environ["ANTHROPIC_API_KEY"] = "k"
         out = io.StringIO()
@@ -62,6 +67,34 @@ class FirstRunTests(CliBase):
             f.writelines(x + chr(10) for x in ('default = "s"', '[backend.s]', 'kind = "openai"', 'base_url = "x"'))
         cfg = config.load()
         self.assertEqual((cfg.default, cfg.warnings), ("s", []))
+
+
+class ProvidersCliTests(CliBase):
+    def test_providers_lists_builtins_and_marks_the_key(self):
+        os.environ["GROQ_API_KEY"] = "gsk"
+        code, out = self.main("--providers")
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        groq = next(ln for ln in lines if "GROQ_API_KEY" in ln)
+        self.assertTrue(groq.startswith(" * groq"), groq)          # ключ в окружении - со звёздочкой
+        self.assertIn("https://api.groq.com/openai/v1", groq)
+        openrouter = next(ln for ln in lines if "OPENROUTER_API_KEY" in ln)
+        self.assertTrue(openrouter.startswith("   openrouter"), openrouter)
+        self.assertIn("config.toml", lines[-1])                     # подсказка про свой бэкенд
+
+    def test_only_available_backends_are_shown(self):
+        os.environ["GROQ_API_KEY"] = "gsk"
+        names = cli.usable_backends(config.load())
+        self.assertIn("groq", names)                                # ключ задан
+        self.assertIn("local", names)                               # VOLYA_BASE_URL из CliBase
+        self.assertNotIn("openrouter", names)                       # встроенный без ключа не мешает
+        self.assertNotIn("anthropic", names)
+
+    def test_unknown_backend_lists_available_ones(self):
+        code, out = self.main("-b", "nosuch", "-p", "x")
+        self.assertEqual(code, 2)
+        self.assertIn("local", out)
+        self.assertNotIn("siliconflow", out)                        # а не все встроенные подряд
 
 
 class VersionTests(CliBase):

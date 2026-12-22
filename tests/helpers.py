@@ -19,8 +19,11 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self._env = dict(os.environ)
-        for k in ("VOLYA_BASE_URL", "VOLYA_MODEL", "VOLYA_API_KEY", "VOLYA_PRICE", "ANTHROPIC_API_KEY"):
+        for k in ("VOLYA_BASE_URL", "VOLYA_MODEL", "VOLYA_API_KEY", "VOLYA_PRICE"):
             os.environ.pop(k, None)
+        for _, _, _, envs in config.PROVIDERS.values():      # ключи всех встроенных провайдеров
+            for e in envs:
+                os.environ.pop(e, None)
         os.environ["VOLYA_HOME"] = self.tmp.name
         self.addCleanup(self._restore)
         self.srv = FakeServer()

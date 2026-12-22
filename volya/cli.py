@@ -25,8 +25,9 @@ def report_backend_error(console, spec, error, chosen=None):
     chosen - бэкенд из -b. Если пользователь не настраивал ничего (первый запуск), это не ошибка:
     печатается только подсказка.
     """
-    key = spec.api_key or os.environ.get(spec.api_key_env or "ANTHROPIC_API_KEY", "")
-    no_key = spec.kind == "anthropic" and not key
+    env_name = spec.api_key_env or ("ANTHROPIC_API_KEY" if spec.kind == "anthropic" else "")
+    key = spec.api_key or (os.environ.get(env_name, "") if env_name else "")
+    no_key = bool(env_name) and not key
     path = config.home() / "config.toml"
     if not no_key or chosen or path.exists():
         console.error(t("error", error=error))
@@ -62,7 +63,7 @@ class App:
         arg = arg.strip()
         if not arg:
             c.line(t("model.current", backend=a.backend_name, model=a.backend.describe()))
-            c.line(t("model.backends", names=", ".join(sorted(self.cfg.backends))))
+            c.line(t("model.backends", names=", ".join(usable_backends(self.cfg))))
             return
         if arg in self.cfg.backends:
             spec = self.cfg.backends[arg]
@@ -86,6 +87,21 @@ class App:
                     c.error(t("error", error=e))
                 _, a.price = profiles.apply(a.backend, spec, self.cfg)
             c.line(t("model.set", model=arg))
+
+
+def usable_backends(cfg):
+    """Бэкенды, которыми можно пользоваться: описанные в config.toml и встроенные с ключом."""
+    return sorted(n for n, s in cfg.backends.items()
+                  if n not in config.PROVIDERS or s.api_key or os.environ.get(s.api_key_env or ""))
+
+
+def print_providers(console):
+    """Встроенные облачные провайдеры: имя, переменная с ключом, адрес, модель по умолчанию."""
+    console.line(t("providers.title"))
+    for name, (_, url, model, envs) in config.PROVIDERS.items():
+        mark = "*" if config.provider_has_key(name) else " "
+        console.line(f" {mark} {name:<12} {'/'.join(envs):<22} {url:<58} {model}")
+    console.line(t("providers.hint"))
 
 
 def build_agent(cfg, name, model_override, console, session):
@@ -159,6 +175,7 @@ def parse(argv):
                    help=t("cli.no_subagents"))
     p.add_argument("--inbox", metavar="MAILBOX", help=t("cli.inbox"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
+    p.add_argument("--providers", action="store_true", help=t("cli.providers"))
     p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
     p.add_argument("-m", "--model", help=t("cli.model"))
@@ -210,6 +227,9 @@ def read_tasks(path, console):
 
 def run(cfg, args, console, kept):
     """Обычный запуск: один запрос (-p) или интерактив. Очередь (--queue) обрабатывается внутри."""
+    if args.providers:
+        print_providers(console)
+        return 0
     if args.queue:
         return run_queue(cfg, args, console, kept)
     return run_single(cfg, args, console, kept)
@@ -239,7 +259,7 @@ def run_queue(cfg, args, console, kept):
 def run_single(cfg, args, console, kept):
     name = args.backend or cfg.default
     if name not in cfg.backends:
-        console.error(t("cli.no_backend", name=name, names=', '.join(sorted(cfg.backends))))
+        console.error(t("cli.no_backend", name=name, names=', '.join(usable_backends(cfg))))
         return 2
     try:
         Session.migrate_legacy()

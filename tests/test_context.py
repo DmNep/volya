@@ -31,6 +31,8 @@ class MeterWindowTests(Base):
         a.show_speed = True
         text = a.meter()
         self.assertIn("read 1500 gen 42 tok/s", text)
+        a.last_reply = Reply(prompt_tps=1500, decode_tps=42, tps_estimated=True)
+        self.assertIn("read ~1500 gen ~42 tok/s", a.meter())   # оценка по времени, а не замер сервера
         a.last_reply = Reply(decode_tps=42)
         self.assertIn("gen 42 tok/s", a.meter())
         self.assertNotIn("read ", a.meter())
@@ -45,6 +47,7 @@ class WindowDiscoveryTests(Base):
                                 ({"id": "m", "context_length": 8192}, 8192),
                                 ({"id": "m", "meta": {"n_ctx": 4096}}, 4096),
                                 ({"id": "m", "max_context_length": 2048}, 2048),
+                                ({"id": "m", "context_window": 1000000}, 1000000),
                                 ({"id": "m"}, 0)):
             self.srv.models = [entry]
             be = self.be()

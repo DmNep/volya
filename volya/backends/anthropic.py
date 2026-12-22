@@ -10,7 +10,23 @@ import urllib.request
 
 from .. import images
 from ..i18n import t
-from .base import BackendError, Reply, _noop, open_stream, parse_args, sse_events, truncated
+from .base import BackendError, Reply, _noop, fill_tps, open_stream, parse_args, sse_events, truncated
+
+
+def _without_thinking(messages):
+    """Убрать thinking-блоки чужого бэкенда: у Anthropic они требуют подписи и своего режима."""
+    out = []
+    changed = False
+    for m in messages:
+        c = m.get("content")
+        if m.get("role") == "assistant" and isinstance(c, list) and \
+                any(isinstance(b, dict) and b.get("type") == "thinking" for b in c):
+            out.append({**m, "content": [b for b in c
+                                         if not (isinstance(b, dict) and b.get("type") == "thinking")]})
+            changed = True
+        else:
+            out.append(m)
+    return out if changed else messages
 
 
 class AnthropicBackend:
@@ -37,7 +53,7 @@ class AnthropicBackend:
 
     def prepare(self):
         if not self.api_key:
-            raise BackendError(t("backend.no_key"))
+            raise BackendError(t("backend.no_key_env", var="ANTHROPIC_API_KEY"))
         if not self.context:
             self.context = self._window()
 
@@ -69,6 +85,7 @@ class AnthropicBackend:
 
     def stream(self, system, messages, tools, on_text=_noop, on_thinking=_noop):
         t0 = time.time()
+        messages = _without_thinking(messages)
         if self.vision:
             messages = images.for_anthropic(messages)
         body = {"model": self.model, "max_tokens": self.max_tokens, "stream": True,
@@ -84,6 +101,7 @@ class AnthropicBackend:
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
         blocks, jbuf = {}, {}
         tokens_in = tokens_out = 0
+        ttft = None                       # секунды до первого содержательного чанка
         stop = ""
         with open_stream(self.base_url + "/v1/messages", headers, body, self.timeout) as resp:
             for ev in sse_events(resp):
@@ -100,6 +118,8 @@ class AnthropicBackend:
                     jbuf[ev["index"]] = ""
                 elif t == "content_block_delta":
                     d, i = ev["delta"], ev["index"]
+                    if ttft is None:
+                        ttft = time.time() - t0
                     if d["type"] == "text_delta":
                         blocks[i]["text"] += d["text"]
                         on_text(d["text"])
@@ -121,4 +141,5 @@ class AnthropicBackend:
         if not stop:                      # message_delta со stop_reason не пришёл: поток оборван
             raise truncated()
         out = [blocks[i] for i in sorted(blocks) if blocks[i]["type"] in ("text", "tool_use")]
-        return Reply(out, tokens_in, tokens_out, stop, time.time() - t0)
+        reply = Reply(out, tokens_in, tokens_out, stop, time.time() - t0)
+        return fill_tps(reply, ttft)
