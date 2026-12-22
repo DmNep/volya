@@ -345,9 +345,9 @@ class Agent:
             return
         raise error
 
-    def _reset_to(self, summary, steps):
+    def _reset_to(self, summary, steps, notes=()):
         self._compact_asked = self._refused_summary = False
-        self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps)]
+        self.messages = [compact.summary_message(summary, compact.last_request(self.messages), steps, notes)]
 
     def _mail(self):
         """Письма, адресованные этому агенту. Пустой ящик - пустая строка, лишних токенов нет."""
@@ -465,22 +465,23 @@ class Agent:
                 return
             full = self.threshold()
             # счётчик сервера не знает о только что полученном выводе: оцениваем его (3 символа на токен)
-            fresh = max(0, sum(len(r["content"]) for r in results) - 1000) // 3
+            fresh = max(0, sum(len(r.get("content") or r.get("text") or "") for r in results) - 1000) // 3
             filled = self.context_ratio() + (fresh / self.context_max if self.context_max else 0)
             if reset_to is None and full and not self._compact_asked and filled >= full:
                 self._compact_asked = True
                 results[-1]["content"] += (f"\n[volya: context is {min(99, int(filled * 100))}% full. "
                                            "Call `reset` now with a summary of everything worth keeping.]")
                 full = 0.0                                  # дать модели ход на reset
+            note = self.poll_note() if self.poll_note else ""
+            if note:                            # пользователь вставил слово посреди работы: модель увидит его со следующим шагом
+                self.trace("note", text=note[:2000])
+                # отдельный блок, а не хвост вывода команды: модель отличает указание от результата
+                results.append({"type": "text", "text": f"[user note, mid-task: {note}]"})
             if reset_to is not None:
                 # вывод команд из того же ответа и прошлый шаг переживают reset дословно
                 kept = compact.last_step(self.messages[:-1]) + compact.steps_of(reply.blocks, results, 6000)
-                self._reset_to(reset_to, kept)
+                self._reset_to(reset_to, kept, notes=[note] if note else ())
             else:
-                note = self.poll_note() if self.poll_note else ""
-                if note:                        # пользователь вставил слово посреди работы: модель увидит его со следующим шагом
-                    results[-1]["content"] += f"\n[user note, mid-task: {note}]"
-                    self.trace("note", chars=len(note))
                 self.messages.append({"role": "user", "content": results})
                 if full and filled >= max(0.9, full + 0.1):
                     self.messages = compact.trim_old(self.messages)     # модель не послушалась, окно почти полно

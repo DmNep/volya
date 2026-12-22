@@ -225,6 +225,48 @@ class FocusWatcherTests(CliBase):
         self.assertFalse(cli._focus_watcher.is_alive())
 
 
+class NotePromptTests(Base):
+    """Заметка по ходу работы: подтверждение доставки, отмена, ничего лишнего без нажатия."""
+
+    class FakeConsole:
+        def __init__(self, pending):
+            self.pending = pending
+
+        def has_pending_keydown(self):
+            return self.pending
+
+    class FakeReader:
+        def __init__(self, text="", pending=True, boom=None):
+            self.console = NotePromptTests.FakeConsole(pending)
+            self.text, self.boom = text, boom
+
+        def read(self, prompt="", ghost=""):
+            if self.boom:
+                raise self.boom
+            return self.text
+
+    def poll(self, reader):
+        return cli.make_poll_note(reader, self.console)()
+
+    def test_note_is_delivered_and_confirmed(self):
+        self.assertEqual(self.poll(self.FakeReader("не трогай tests/")), "не трогай tests/")
+        self.assertIn("[заметка ушла модели: не трогай tests/]", self.out.getvalue())
+
+    def test_long_note_is_shortened_only_in_the_confirmation(self):
+        note = "а" * 200
+        self.assertEqual(self.poll(self.FakeReader(note)), note)          # модели уходит целиком
+        self.assertIn("[заметка ушла модели: " + "а" * 59 + "…]", self.out.getvalue())
+
+    def test_empty_note_and_ctrl_c_just_cancel(self):
+        self.assertEqual(self.poll(self.FakeReader("   ")), "")
+        self.assertEqual(self.poll(self.FakeReader(boom=KeyboardInterrupt)), "")
+        self.assertEqual(self.out.getvalue().count("[заметка отменена]"), 2)
+
+    def test_no_key_pressed_means_no_prompt(self):
+        self.assertEqual(self.poll(self.FakeReader("не должна уйти", pending=False)), "")
+        self.assertEqual(self.out.getvalue(), "")
+
+
 class DoneMarkTests(CliBase):
     """Квадратик "готово" в шапке: ставится после ответа и не стирается до следующей задачи."""
 

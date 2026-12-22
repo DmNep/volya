@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "volya"
-version = "0.7.26"
+version = "0.7.27"
 description = "Agent harness for Windows with a philosophy of its own: a minimal tool and no restrictions, the model owns its part of the work and the human their own. Python stdlib only."
 readme = "README.md"
 license = "MIT"

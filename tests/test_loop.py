@@ -4,7 +4,7 @@ import sys
 import unittest
 from unittest import mock
 
-from volya import trace
+from volya import compact, trace
 from volya.backends import BackendError, Reply
 from volya.loop import Agent
 from volya.session import Session
@@ -118,9 +118,32 @@ class NoteTests(Base):
         notes = ["не трогай папку data", ""]
         a.poll_note = lambda: notes.pop(0)
         self.assertTrue(a.ask("работай"))
-        sent = self.srv.requests[1][1]["messages"][-1]["content"][0]["content"]
-        self.assertIn("[user note, mid-task: не трогай папку data]", sent)
-        self.assertIn("раз", sent)
+        blocks = self.srv.requests[1][1]["messages"][-1]["content"]
+        self.assertEqual(blocks[0]["type"], "tool_result")
+        self.assertIn("раз", blocks[0]["content"])
+        self.assertNotIn("user note", blocks[0]["content"])       # заметка не приклеена к выводу команды
+        self.assertEqual(blocks[-1]["type"], "text")
+        self.assertEqual(blocks[-1]["text"], "[user note, mid-task: не трогай папку data]")
+
+    def test_note_survives_a_reset_in_the_same_step(self):
+        self.srv.replies += [fs.anthropic_tool("reset", json.dumps({"summary": "итог работы"})),
+                             fs.anthropic_text("продолжаю")]
+        a = self.anthropic_agent()
+        notes = ["не трогай папку data", ""]
+        a.poll_note = lambda: notes.pop(0)
+        self.assertTrue(a.ask("работай"))
+        kept = a.messages[0]["content"]
+        self.assertTrue(kept.startswith(compact.HEAD))               # история сжата в резюме
+        self.assertIn(compact.NOTES + "не трогай папку data", kept)   # а заметка пережила reset
+
+    def test_note_text_goes_to_the_trace(self):
+        self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),
+                             fs.anthropic_text("учёл")]
+        a = self.anthropic_agent()
+        a.poll_note = lambda: "не трогай папку data"
+        a.ask("работай")
+        path = trace.path_for(a.session.name)
+        self.assertIn("не трогай папку data", path.read_text(encoding="utf-8"))
 
     def test_no_note_changes_nothing(self):
         self.srv.replies += [fs.anthropic_tool(TOOL_NAME, json.dumps({"command": "echo раз"})),

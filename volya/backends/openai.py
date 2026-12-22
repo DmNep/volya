@@ -46,9 +46,14 @@ def to_openai(system, messages, vision=False, reasoning_history=False):
                 msg["tool_calls"] = calls
             out.append(msg)
         else:
+            texts = []
             for b in c:
                 if b["type"] == "tool_result":
                     out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": b["content"]})
+                elif b.get("type") == "text" and b.get("text"):
+                    texts.append(b["text"])
+            if texts:                 # заметка пользователя шла вместе с результатами - отдельным сообщением после tool
+                out.append({"role": "user", "content": "\n".join(texts)})
     return out
 
 

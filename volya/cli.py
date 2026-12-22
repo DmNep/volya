@@ -164,6 +164,36 @@ def print_doctor(cfg, console, name=None):
     return 0
 
 
+def _short(text, limit=60):
+    """Одна строка не длиннее limit символов: подтверждение заметки печатаем в счётчике-строке."""
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def make_poll_note(reader, console):
+    """Функция для агента: заметка пользователя, набранная во время хода, либо "".
+
+    Клавиша в очереди консоли - гасим текущую строку, читаем заметку тем же редактором,
+    подтверждаем доставку. Пустая строка или Ctrl+C - заметки нет, ход не прерывается.
+    """
+    def poll_note():
+        if not (reader.console and reader.console.has_pending_keydown()):
+            return ""
+        console.end()
+        try:
+            note = read_message(reader, t("note.prompt")).strip()
+        except (EOFError, KeyboardInterrupt):
+            console.line(t("note.cancelled"))
+            return ""
+        if not note:
+            console.line(t("note.cancelled"))
+            return ""
+        console.line(t("note.sent", text=_short(note)))
+        return note
+
+    return poll_note
+
+
 def usable_backends(cfg):
     """Бэкенды, которыми можно пользоваться: описанные в config.toml и встроенные с ключом."""
     return sorted(n for n, s in cfg.backends.items()
@@ -467,17 +497,7 @@ def interact(app):
     agent, console = app.agent, app.console
     reader = Reader(config.home() / "history", app.complete)
 
-    def poll_note():
-        """Клавиша нажата во время работы: между шагами читаем заметку и отдаём её модели."""
-        if not (reader.console and reader.console.has_pending_keydown()):
-            return ""
-        console.end()
-        try:
-            return read_message(reader, t("note.prompt")).strip()
-        except (EOFError, KeyboardInterrupt):
-            return ""
-
-    agent.poll_note = poll_note
+    agent.poll_note = make_poll_note(reader, console)
     while True:
         title = window_title(os.getcwd())        # папка могла смениться, запущенная программа - перебить подпись
         if not get_title().endswith(DONE_MARK):  # квадратик "готово" не стирать: он живёт до следующей задачи

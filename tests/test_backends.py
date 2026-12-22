@@ -153,6 +153,19 @@ class OpenAITests(Base):
                          {"authorization": "Bearer secret"})
         self.assertEqual(OpenAIBackend("https://api.groq.com/openai/v1", "m", "")._headers(), {})
 
+    def test_user_text_block_becomes_a_user_message_after_tool_results(self):
+        messages = [
+            {"role": "user", "content": "работай"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "powershell",
+                                               "input": {"command": "ls"}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "file.txt"},
+                {"type": "text", "text": "[user note, mid-task: не трогай папку data]"}]},
+        ]
+        out = to_openai("sys", messages)
+        self.assertEqual([m["role"] for m in out], ["system", "user", "assistant", "tool", "user"])
+        self.assertEqual(out[-1]["content"], "[user note, mid-task: не трогай папку data]")
+
     def test_invalid_arguments_marker(self):
         self.srv.replies.append(fs.openai_tool(TOOL_NAME, '{"command": "x'))
         r = self.be().stream("s", [], TOOLS)
