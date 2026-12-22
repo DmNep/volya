@@ -16,7 +16,8 @@ from .lineedit import Reader, offer, read_message, reply_text
 from .loop import Agent
 from .session import Session
 from .shadow import Shadow
-from .ui import Console, get_title, mark_done, set_title, unmark_done, window_focused, window_title
+from .ui import (DONE_MARK, Console, get_title, mark_done, set_title, unmark_done, window_focused,
+                 window_title)
 
 
 def report_backend_error(console, spec, error, chosen=None):
@@ -452,7 +453,7 @@ def await_focus():
             time.sleep(0.25)
             focused = window_focused()
             title = get_title()
-            if focused and not was_focused and title.endswith("\u28ff"):
+            if focused and not was_focused and title.endswith(DONE_MARK):
                 unmark_done(title)                  # сняли: пользователь вернулся и посмотрел
                 return
             was_focused = focused
@@ -477,7 +478,9 @@ def interact(app):
 
     agent.poll_note = poll_note
     while True:
-        set_title(window_title(os.getcwd()))     # папка могла смениться, запущенная программа - перебить подпись
+        title = window_title(os.getcwd())        # папка могла смениться, запущенная программа - перебить подпись
+        if not get_title().endswith(DONE_MARK):  # квадратик "готово" не стирать: он живёт до следующей задачи
+            set_title(title)
         console.write("\n")
         try:
             text = read_message(reader, ghost=offer(reply_text(agent.messages)))

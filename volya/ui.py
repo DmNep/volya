@@ -151,7 +151,7 @@ class Linker:
         return done
 
 
-_DONE_MARK = "\u28ff"            # все точки Брайля: заметный квадратик в конце заголовка
+DONE_MARK = "\u28ff"             # все точки Брайля: заметный квадратик в конце заголовка
 
 
 import threading
@@ -198,7 +198,7 @@ def _flash(hwnd, stop=False):
 def mark_done(title):
     """Готово: пи-лик уже прозвучал, теперь квадратик Брайля в шапке + мигание окна."""
     if title:
-        set_title(title + _DONE_MARK)
+        set_title(title + " " + DONE_MARK)
     if os.name == "nt":
         try:
             _flash(_console_window())
@@ -208,7 +208,7 @@ def mark_done(title):
 
 def unmark_done(title):
     """Убрать квадратик: окно посмотрели."""
-    base = title[:-1] if title.endswith(_DONE_MARK) else title
+    base = title[: -len(" " + DONE_MARK)] if title.endswith(" " + DONE_MARK) else title.rstrip(DONE_MARK)
     set_title(base)
     if os.name == "nt":
         try:

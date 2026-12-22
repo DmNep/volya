@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from volya import cli, commands, config
+from volya import cli, commands, config, ui
 from volya.cli import App
 from volya.session import Session
 
@@ -184,6 +184,49 @@ class TitleTests(CliBase):
 
     def test_drive_root(self):
         self.assertEqual(cli.window_title("C:\\"), "Volya - C:\\")
+
+
+class DoneMarkTests(CliBase):
+    """Квадратик "готово" в шапке: ставится после ответа и не стирается до следующей задачи."""
+
+    class NoSpin:
+        """Спиннер не трогаем: он пишет заголовок в обход set_title."""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def freeze(self):
+            pass
+
+        def unfreeze(self):
+            pass
+
+    def test_done_mark_is_visible_and_survives_the_next_prompt(self):
+        base = "Volya - " + os.path.basename(os.getcwd())
+        self.srv.replies += [fs.openai_text("первый"), fs.openai_text("второй")]
+        current, calls = ["старый заголовок"], []
+
+        def get():
+            return current[0]
+
+        def put(text):
+            calls.append(text)
+            current[0] = text
+
+        with mock.patch.object(cli, "get_title", side_effect=get), \
+                mock.patch.object(cli, "set_title", side_effect=put), \
+                mock.patch.object(ui, "set_title", side_effect=put), \
+                mock.patch.object(cli, "await_focus"), \
+                mock.patch("volya.loop.busy", self.NoSpin):
+            code, _ = self.main(stdin="раз\nдва\n/q\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0], base)
+        self.assertEqual(calls.count(base + " " + ui.DONE_MARK), 2, calls)   # по квадратику на каждый ответ
+        self.assertEqual(calls.count(base), 1, calls)                    # подпись без квадратика - только в начале
+        self.assertEqual(calls[-1], "старый заголовок")                  # на выходе прежний заголовок возвращён
 
 
 class SessionFlagsTests(CliBase):

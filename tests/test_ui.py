@@ -2,6 +2,7 @@
 import io
 import re
 import unittest
+from unittest import mock
 
 from volya.ui import Console, Linker, linkify
 
@@ -85,6 +86,37 @@ class LinkTests(unittest.TestCase):
             text = out.getvalue()
             self.assertEqual(visible(text), "смотри " + src + "\n")
             self.assertEqual("file:///" in text, expect)
+
+class TitleMarkTests(unittest.TestCase):
+    """Квадратик "готово" в заголовке и спиннер, который его снимает при новой задаче."""
+
+    def test_done_mark_is_appended_to_the_title(self):
+        from volya import ui
+        seen = []
+        with mock.patch.object(ui, "set_title", side_effect=seen.append), \
+                mock.patch.object(ui, "_flash"):
+            ui.mark_done("Volya - harness")
+            ui.unmark_done("Volya - harness " + ui.DONE_MARK)
+        self.assertEqual(seen, ["Volya - harness " + ui.DONE_MARK, "Volya - harness"])
+        seen.clear()
+        with mock.patch.object(ui, "set_title", side_effect=seen.append), \
+                mock.patch.object(ui, "_flash"):
+            ui.unmark_done("Volya - harness" + ui.DONE_MARK)          # заголовок без пробела - тоже снимаем
+        self.assertEqual(seen, ["Volya - harness"])
+
+    def test_spinner_strips_the_done_mark_of_a_previous_answer(self):
+        from volya import spin, ui
+        seen = []
+        with mock.patch.object(spin, "_title_get", return_value="Volya - harness " + ui.DONE_MARK), \
+                mock.patch.object(spin, "_title_set", side_effect=seen.append), \
+                mock.patch.object(spin, "_flash"):
+            b = spin.busy(speed=0.01)
+            b.__enter__()
+            b.__exit__(None, None, None)
+        self.assertTrue(seen)
+        self.assertFalse([s for s in seen if ui.DONE_MARK in s])     # квадратик снят до первого кадра
+        self.assertEqual(seen[-1], "Volya - harness")               # и после работы заголовок чистый
+
 
 class SoundTests(unittest.TestCase):
     """Сигналы: оба WAV-буфера собираются (у ошибки была необъявленная пауза)."""
