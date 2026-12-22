@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import lru_cache
 from urllib.parse import quote
 
 import re as _re
@@ -182,8 +183,8 @@ def _flash(hwnd, stop=False):
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
-    if not stop and not window_focused():
-        return                                      # окно и так в фокусе - мигать незачем (дёргалось бы каждые 0.15с)
+    if not stop and window_focused():
+        return                                      # окно и так в фокусе - мигать незачем
 
     class FLASHWINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.UINT),
@@ -217,17 +218,80 @@ def unmark_done(title):
             pass
 
 
-def window_focused():
-    """Активно ли окно консоли Воли (курсор/ввод внутри неё)."""
+def _foreground():
+    """(hwnd, pid, заголовок) окна на переднем плане или None."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
-    user32.GetFocus.restype = wintypes.HWND
     user32.GetForegroundWindow.restype = wintypes.HWND
-    hwnd = _console_window()
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    hwnd = user32.GetForegroundWindow()
     if not hwnd:
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buf, len(buf))
+    return hwnd, pid.value, buf.value
+
+
+@lru_cache(maxsize=1)
+def _ancestors(pid=None):
+    """PID-ы нашего процесса и всех его родителей.
+
+    Windows Terminal держит консоль в своём процессе, поэтому окно на переднем плане
+    принадлежит не нам, а терминалу-предку (WindowsTerminal.exe, OpenConsole.exe).
+    Цепочка родителей у живого процесса не меняется - кэшируем.
+    """
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.windll.kernel32
+
+    class PROCESSENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_void_p),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    snapshot = k32.CreateToolhelp32Snapshot(0x2, 0)          # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return frozenset()
+    parents = {}
+    entry = PROCESSENTRY32()
+    entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
+    try:
+        ok = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            ok = k32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snapshot)
+    out, cur = set(), pid or os.getpid()
+    while cur and cur not in out and len(out) < 32:
+        out.add(cur)
+        cur = parents.get(cur, 0)
+    return frozenset(out)
+
+
+def window_focused():
+    """Активно ли окно Воли: консоль или окно терминала, в котором открыта наша вкладка.
+
+    В Windows Terminal заголовок окна - это заголовок активной вкладки, поэтому своё окно
+    узнаём так: перед нами окно процесса-терминала (наш предок), и в его заголовке - наш
+    заголовок. Другая вкладка или другое окно того же терминала дают чужой заголовок.
+    """
+    if os.name != "nt":
         return False
-    return user32.GetFocus() == hwnd or user32.GetForegroundWindow() == hwnd
+    fg = _foreground()
+    if not fg:
+        return False
+    hwnd = _console_window()
+    if hwnd and fg[0] == hwnd:
+        return True
+    return bool(fg[2]) and fg[1] in _ancestors() and fg[2] == get_title()
 
 
 def get_title():

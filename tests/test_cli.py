@@ -186,6 +186,45 @@ class TitleTests(CliBase):
         self.assertEqual(cli.window_title("C:\\"), "Volya - C:\\")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows API")
+class FocusWatcherTests(CliBase):
+    """Наблюдатель снимает квадратик "готово", когда окно Воли снова становится активным."""
+
+    def setUp(self):
+        super().setUp()
+        cli._focus_watcher = None
+        self.addCleanup(setattr, cli, "_focus_watcher", None)
+
+    def run_watcher(self, state, focus):
+        def focused():
+            return focus.pop(0) if focus else True
+
+        def unmark(title):
+            state["unmarked"] = title
+            state["title"] = title.replace(" " + ui.DONE_MARK, "")
+
+        with mock.patch.object(cli, "get_title", side_effect=lambda: state["title"]), \
+                mock.patch.object(cli, "window_focused", side_effect=focused), \
+                mock.patch.object(cli, "unmark_done", side_effect=unmark), \
+                mock.patch("volya.cli.time.sleep"):
+            cli.await_focus()
+            if cli._focus_watcher is not None:
+                cli._focus_watcher.join(timeout=2)
+
+    def test_mark_is_removed_when_the_window_gets_focus(self):
+        state = {"title": "Volya - harness " + ui.DONE_MARK}
+        self.run_watcher(state, [False, False, True])      # смотрели в другое окно, потом вернулись
+        self.assertEqual(state.get("unmarked"), "Volya - harness " + ui.DONE_MARK)
+        self.assertEqual(state["title"], "Volya - harness")
+        self.assertFalse(cli._focus_watcher.is_alive())
+
+    def test_watcher_stops_when_a_new_task_clears_the_mark(self):
+        state = {"title": "Volya - harness"}                # квадратика нет: его сняла новая задача
+        self.run_watcher(state, [False, False, False])
+        self.assertIsNone(state.get("unmarked"))
+        self.assertFalse(cli._focus_watcher.is_alive())
+
+
 class DoneMarkTests(CliBase):
     """Квадратик "готово" в шапке: ставится после ответа и не стирается до следующей задачи."""
 

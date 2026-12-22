@@ -447,13 +447,14 @@ def await_focus():
         return                                # маркер уже висит, ждём один раз
 
     def watch():
-        deadline = time.monotonic() + 60
         was_focused = window_focused()              # смотреть на окно уже во время ответа -
-        while time.monotonic() < deadline:          # маркер всё равно должен быть виден
+        while True:                                 # маркер всё равно должен быть виден
             time.sleep(0.25)
-            focused = window_focused()
             title = get_title()
-            if focused and not was_focused and title.endswith(DONE_MARK):
+            if not title.endswith(DONE_MARK):
+                return                              # квадратик снят (началась новая задача) - ждать нечего
+            focused = window_focused()
+            if focused and not was_focused:
                 unmark_done(title)                  # сняли: пользователь вернулся и посмотрел
                 return
             was_focused = focused

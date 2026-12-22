@@ -1,5 +1,6 @@
 """Пути в ответе становятся ссылками терминала, видимый текст не меняется."""
 import io
+import os
 import re
 import unittest
 from unittest import mock
@@ -116,6 +117,38 @@ class TitleMarkTests(unittest.TestCase):
         self.assertTrue(seen)
         self.assertFalse([s for s in seen if ui.DONE_MARK in s])     # квадратик снят до первого кадра
         self.assertEqual(seen[-1], "Volya - harness")               # и после работы заголовок чистый
+
+
+@unittest.skipUnless(os.name == "nt", "Windows API")
+class FocusTests(unittest.TestCase):
+    """Какое окно активно: консоль или окно терминала, в котором открыта наша вкладка."""
+
+    def focused(self, foreground, console_hwnd=111, ancestors=(1, 42), title="Volya - harness \u28ff"):
+        from volya import ui
+        with mock.patch.object(ui, "_foreground", return_value=foreground), \
+                mock.patch.object(ui, "_console_window", return_value=console_hwnd), \
+                mock.patch.object(ui, "_ancestors", return_value=frozenset(ancestors)), \
+                mock.patch.object(ui, "get_title", return_value=title):
+            return ui.window_focused()
+
+    def test_own_console_window_is_focused(self):
+        self.assertTrue(self.focused((111, 99, "чужой заголовок")))
+
+    def test_windows_terminal_tab_with_our_title_is_focused(self):
+        self.assertTrue(self.focused((555, 42, "Volya - harness \u28ff")))    # 42 - терминал-предок
+
+    def test_another_tab_or_window_of_the_same_terminal_is_not(self):
+        self.assertFalse(self.focused((555, 42, "Volya - другое repo \u28ff")))   # заголовок чужой вкладки
+
+    def test_another_application_is_not(self):
+        self.assertFalse(self.focused((555, 7, "Volya - harness \u28ff")))    # 7 - не наш предок
+
+    def test_no_foreground_window(self):
+        self.assertFalse(self.focused(None))
+
+    def test_ancestors_include_our_own_process(self):
+        from volya import ui
+        self.assertIn(os.getpid(), ui._ancestors())
 
 
 class SoundTests(unittest.TestCase):
