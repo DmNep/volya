@@ -102,6 +102,9 @@ class AboutDoctorTests(CliBase):
         code, out = self.main("--about")
         self.assertEqual(code, 0)
         self.assertIn(f"[volya {cli.__version__} |", out)          # эмблема в стиле скобок счётчика
+        self.assertIn("философия: минималистичный инструмент и никаких ограничений", out)
+        self.assertIn("человек - за свою", out)
+        self.assertNotIn("минимальный харнесс", out)
         self.assertIn(f"{len(config.PROVIDERS)} облачных провайдеров", out)
         self.assertIn("github.com/DmNep/volya", out)
         self.assertIn("MIT", out)

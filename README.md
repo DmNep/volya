@@ -2,7 +2,7 @@
 
 [Русская версия](https://github.com/DmNep/volya/blob/master/README.ru.md)
 
-*Volya* (Russian *воля*, "free will") is a minimal agent harness for code. On Windows it uses native PowerShell; on Linux and macOS, bash. No WSL needed anywhere. Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies.
+*Volya* (Russian *воля*, "free will") is a full agent harness for code, with a philosophy of its own: a minimal tool and no restrictions. The model is responsible for its part of the work, the human for theirs. On Windows it uses native PowerShell; on Linux and macOS, bash. No WSL needed anywhere. Full freedom, no restrictions: no sandbox, nothing forbidden, no confirmations. A small package: Python standard library only, no dependencies.
 
 The idea comes from [Freehand](https://github.com/microsoft/FreeHand): a short prompt, one working tool and no built-in rules. The model decides what to do and manages its own context. Freehand's working tool is bash. Volya's is `powershell` on Windows and `bash` on Linux and macOS.
 

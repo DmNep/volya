@@ -93,6 +93,7 @@ class App:
 def print_about(console):
     """Кто это: эмблема, версия, что умеет, куда идти за доками. Тот же стиль скобок, что у счётчика."""
     console.line(t("about.title", version=__version__))
+    console.line(t("about.philosophy"))
     console.line(t("about.tool"))
     console.line(t("about.providers", n=len(config.PROVIDERS)))
     console.line(t("about.docs"))
