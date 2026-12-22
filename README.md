@@ -69,6 +69,20 @@ The API key is a plain environment variable: `setx ANTHROPIC_API_KEY "sk-ant-...
 
 From a clone, without installing: `$env:PYTHONPATH = "."; python -m volya` in PowerShell, `PYTHONPATH=. python -m volya` in bash.
 
+### How to update
+
+```sh
+python -m pip install -U volya       # pip
+pipx upgrade volya                   # pipx
+uv tool upgrade volya                # uv tool
+```
+
+`-U` (`--upgrade`) is required: without it pip says "Requirement already satisfied" and does nothing. It replaces the package in `site-packages` and the `volya.exe` launcher; `~/.volya` (config.toml, sessions, skills, your own commands) is left alone.
+
+To check the version run `volya --version`. If it is still old, `pip show volya` and `where.exe volya` show which Python and which `volya.exe` your PATH picks; upgrade that same interpreter: `py -3.14 -m pip install -U volya`.
+
+From a clone: `git pull`, then `python -m pip install --no-deps --force-reinstall .` — otherwise the old copy in `site-packages` keeps running. Running without installing (`PYTHONPATH=.`) needs only `git pull`.
+
 ### Local model
 
 ```sh

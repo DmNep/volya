@@ -70,6 +70,20 @@ volya --about                        # эмблема, версия, ссылк�
 
 Из клона репозитория (без установки): `$env:PYTHONPATH = "."; python -m volya` в PowerShell, `PYTHONPATH=. python -m volya` в bash.
 
+### Как обновить
+
+```powershell
+python -m pip install -U volya       # pip
+pipx upgrade volya                   # pipx
+uv tool upgrade volya                # uv tool
+```
+
+`-U` (он же `--upgrade`) обязателен: без него pip скажет «Requirement already satisfied» и ничего не сделает. Обновляются пакет в `site-packages` и `volya.exe`; `~/.volya` (config.toml, сессии, навыки, свои команды) команда не трогает.
+
+Проверить версию — `volya --version`. Если она осталась старой, `pip show volya` и `where.exe volya` покажут, какой Python и какой `volya.exe` нашлись в PATH; обновлять надо тем же интерпретатором: `py -3.14 -m pip install -U volya`.
+
+Из клона репозитория: `git pull`, затем `python -m pip install --no-deps --force-reinstall .` — иначе запустится старая копия из `site-packages`. Режиму без установки (`PYTHONPATH=.`) хватает `git pull`.
+
 ### Локальная модель
 
 ```sh
