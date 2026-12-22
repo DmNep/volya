@@ -162,6 +162,16 @@ def _redact_cmd(app, args):
 def _version(app, args):
     app.console.line(f"volya {__version__}")
 
+@command("about")
+def _about(app, args):
+    from .cli import print_about
+    print_about(app.console)
+
+@command("doctor")
+def _doctor(app, args):
+    from .cli import print_doctor
+    print_doctor(app.cfg, app.console, app.agent.backend_name)
+
 
 @command("model")
 def _model(app, args):

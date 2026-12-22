@@ -56,7 +56,8 @@ class App:
         if a.threshold():
             flags.append(f"autocompact {int(a.threshold() * 100)}%")
         extra = " | " + ", ".join(flags) if flags else ""
-        self.console.line(t("banner", backend=a.backend_name, model=a.backend.describe(), session=a.session.name, extra=extra))
+        self.console.line(t("banner", version=__version__, backend=a.backend_name, model=a.backend.describe(),
+                            session=a.session.name, extra=extra))
 
     def set_model(self, arg):
         a, c = self.agent, self.console
@@ -87,6 +88,78 @@ class App:
                     c.error(t("error", error=e))
                 _, a.price = profiles.apply(a.backend, spec, self.cfg)
             c.line(t("model.set", model=arg))
+
+
+def print_about(console):
+    """Кто это: эмблема, версия, что умеет, куда идти за доками. Тот же стиль скобок, что у счётчика."""
+    console.line(t("about.title", version=__version__))
+    console.line(t("about.tool"))
+    console.line(t("about.providers", n=len(config.PROVIDERS)))
+    console.line(t("about.docs"))
+
+
+def print_doctor(cfg, console, name=None):
+    """Самопроверка: что запущено, что настроено, отвечает ли сервер. -> код возврата (1 - сервер молчит)."""
+    import platform
+    import shutil
+    import subprocess
+    name = name if name in cfg.backends else cfg.default
+    spec = cfg.backends[name]
+    console.line(t("doctor.head", version=__version__, python=platform.python_version(),
+                    platform=f"{platform.system()} {platform.release()}".strip(),
+                    encoding=sys.stdout.encoding or "?"))
+    console.line(t("doctor.cwd", path=os.getcwd()))
+    path = config.home() / "config.toml"
+    if path.exists():
+        warn = f", {t('doctor.warnings', n=len(cfg.warnings))}" if cfg.warnings else ""
+        console.line(t("doctor.config", path=path, warnings=warn))
+    else:
+        console.line(t("doctor.no_config", path=path))
+    for w in cfg.warnings:
+        console.line(f"[config] {w}")
+    keys = [e for *_, envs in config.PROVIDERS.values() for e in envs if os.environ.get(e)]
+    console.line(t("doctor.keys", names=", ".join(keys)) if keys else t("doctor.no_keys"))
+    how = ""
+    if name == cfg.default:
+        how = {"config": t("doctor.how_config"), "key": t("doctor.how_key", env=spec.api_key_env),
+               "env": t("doctor.how_env"), "default": t("doctor.how_default")}.get(cfg.default_how, "")
+    console.line(t("doctor.backend", name=name, how=how))
+    model, env_name = spec.model, spec.api_key_env or ""
+    key = spec.api_key or (os.environ.get(env_name, "") if env_name else "")
+    backend = None
+    if env_name and not key:
+        console.line(t("doctor.no_key", env=env_name))
+    else:
+        try:
+            backend = make(spec)
+            backend.prepare()
+        except BackendError as e:
+            console.line(t("doctor.model", model=model or "?", url=spec.base_url or "?"))
+            console.line(t("doctor.server_fail", error=e))
+            return 1
+        model = backend.model or model
+        window = f"{backend.context} tok" if getattr(backend, "context", 0) else t("doctor.window_unknown")
+        console.line(t("doctor.model", model=model or "?", url=spec.base_url or "?"))
+        console.line(t("doctor.server_ok", window=window))
+    if backend is None:
+        console.line(t("doctor.model", model=model or "?", url=spec.base_url or "?"))
+    git = shutil.which("git")
+    if not git:
+        console.line(t("doctor.no_git"))
+    else:
+        try:
+            done = subprocess.run([git, "--version"], capture_output=True, text=True, timeout=10, check=False)
+            version = done.stdout.strip().removeprefix("git version ")
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+        console.line(t("doctor.git", version=version or git))
+    from .session import Session
+    try:
+        count = len(Session.all())
+    except OSError:
+        count = 0
+    console.line(t("doctor.sessions", n=count, path=config.home() / "sessions"))
+    return 0
 
 
 def usable_backends(cfg):
@@ -176,6 +249,8 @@ def parse(argv):
     p.add_argument("--inbox", metavar="MAILBOX", help=t("cli.inbox"))
     p.add_argument("--probe", action="store_true", help=t("cli.probe"))
     p.add_argument("--providers", action="store_true", help=t("cli.providers"))
+    p.add_argument("--about", action="store_true", help=t("cli.about"))
+    p.add_argument("--doctor", action="store_true", help=t("cli.doctor"))
     p.add_argument("--sound", dest="sound", action="store_true", help=t("cli.sound"))
     p.add_argument("-b", "--backend", help=t("cli.backend"))
     p.add_argument("-m", "--model", help=t("cli.model"))
@@ -230,6 +305,11 @@ def run(cfg, args, console, kept):
     if args.providers:
         print_providers(console)
         return 0
+    if args.about:
+        print_about(console)
+        return 0
+    if args.doctor:
+        return print_doctor(cfg, console)
     if args.queue:
         return run_queue(cfg, args, console, kept)
     return run_single(cfg, args, console, kept)

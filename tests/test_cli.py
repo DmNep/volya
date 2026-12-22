@@ -97,6 +97,65 @@ class ProvidersCliTests(CliBase):
         self.assertNotIn("siliconflow", out)                        # а не все встроенные подряд
 
 
+class AboutDoctorTests(CliBase):
+    def test_about_prints_emblem_version_and_links(self):
+        code, out = self.main("--about")
+        self.assertEqual(code, 0)
+        self.assertIn(f"[volya {cli.__version__} |", out)          # эмблема в стиле скобок счётчика
+        self.assertIn(f"{len(config.PROVIDERS)} облачных провайдеров", out)
+        self.assertIn("github.com/DmNep/volya", out)
+        self.assertIn("MIT", out)
+
+    def test_about_needs_no_backend_at_all(self):
+        del os.environ["VOLYA_BASE_URL"]
+        code, out = self.main("--about")
+        self.assertEqual(code, 0)
+        self.assertNotIn("[ошибка]", out)
+
+    def test_banner_shows_the_version(self):
+        self.srv.replies.append(fs.openai_text("ок"))
+        code, out = self.main("-p", "привет")
+        self.assertEqual(code, 0)
+        self.assertIn(f"[volya {cli.__version__} | local:", out.splitlines()[0])
+
+    def test_doctor_happy_path(self):
+        self.srv.models = [{"id": "fake-model", "context_length": 65536}]
+        code, out = self.main("--doctor")
+        self.assertEqual(code, 0)
+        self.assertIn("Python", out)
+        self.assertIn("консоль", out)
+        self.assertIn("бэкенд: local (по VOLYA_BASE_URL)", out)
+        self.assertIn("модель: fake-model", out)
+        self.assertIn("сервер: отвечает | окно 65536 tok", out)
+        self.assertIn("git", out)
+        self.assertIn("сессии:", out)
+
+    def test_doctor_without_a_key_skips_the_server_check(self):
+        del os.environ["VOLYA_BASE_URL"]                        # выбран anthropic, ключа нет
+        code, out = self.main("--doctor")
+        self.assertEqual(code, 0)
+        self.assertIn("ключ ANTHROPIC_API_KEY не задан", out)
+        self.assertNotIn("сервер:", out)
+        self.assertIn("конфиг:", out)
+
+    def test_doctor_reports_a_dead_server(self):
+        os.environ["VOLYA_BASE_URL"] = "http://127.0.0.1:1/v1"
+        code, out = self.main("--doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("сервер: не отвечает", out)
+
+    def test_doctor_shows_the_chosen_backend_from_the_key(self):
+        del os.environ["VOLYA_BASE_URL"]
+        with open(os.path.join(self.tmp.name, "config.toml"), "w", encoding="utf-8") as f:
+            f.write(f'[backend.groq]\nkind = "openai"\nbase_url = "{self.srv.url}/v1"\n'
+                    'model = "fake-model"\napi_key_env = "GROQ_API_KEY"\n')
+        os.environ["GROQ_API_KEY"] = "gsk"
+        code, out = self.main("--doctor")
+        self.assertEqual(code, 0)
+        self.assertIn("бэкенд: groq (выбран по ключу GROQ_API_KEY)", out)
+        self.assertIn("ключи в окружении: GROQ_API_KEY", out)
+
+
 class VersionTests(CliBase):
     def test_short_and_long_flag(self):
         for flag in ("-v", "--version"):

@@ -61,6 +61,8 @@ volya -p "fix the failing test"      # one task
 volya -c                             # continue the last session
 volya -b strata                      # a backend from config.toml
 volya -b strata --probe              # is this server and model good enough
+volya --doctor                       # self-check: config, keys, backend, server, git
+volya --about                        # emblem, version, links
 ```
 
 The API key is a plain environment variable: `setx ANTHROPIC_API_KEY "sk-ant-..."` in PowerShell, `export ANTHROPIC_API_KEY="sk-ant-..."` in bash.
@@ -95,6 +97,8 @@ Tasks can run in one session from a file: `volya --queue tasks.txt` takes one ta
 | --- | --- |
 | `/quit` (`/q`, `/exit`) | exit |
 | `/help` (`/h`, `/?`) | list commands and aliases |
+| `/doctor` | self-check: config, keys, backend, server, git |
+| `/about` | what this is: version, providers, docs |
 | `/model [backend or id]` | show or switch backend/model, history is kept |
 | `/effort [level or default]` | thinking level of the model, passed as is |
 | `/session [number or name]` | list sessions or switch |

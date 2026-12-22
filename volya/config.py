@@ -80,6 +80,7 @@ class Config:
     warnings: list = field(default_factory=list)
     undo: bool = False             # откат хода (скрытый git-снимок перед каждым ходом)
     autocompact: float | None = 0.0    # доля окна для просьбы сделать reset (0 - выключено, None - авто)
+    default_how: str = "default"   # откуда default: config | key | env | default
     speed: bool = False            # в счётчике скорость чтения промпта и генерации
     trace_thinking: bool = False   # писать размышления модели в trace
     max_steps: int = 0             # предел обращений к модели за ход (0 - без предела)
@@ -177,11 +178,14 @@ def load(path: Path | None = None) -> Config:
             "local", "openai", model=os.environ.get("VOLYA_MODEL", ""), base_url=env_url,
             api_key=os.environ.get("VOLYA_API_KEY", ""), price=env_price,
             context=_int(os.environ.get("VOLYA_CONTEXT"), 0))
-        cfg.default = "local"
+        cfg.default, cfg.default_how = "local", "env"
     else:
         configured = data.get("default")
+        cfg.default_how = "config" if configured else "default"
         if not configured:                     # ключ в окружении сам выбирает бэкенд
             configured = next((n for n in PROVIDERS if provider_has_key(n)), "")
+            if configured:
+                cfg.default_how = "key"
         cfg.default = configured or "anthropic"
     if cfg.default not in cfg.backends:
         cfg.warnings.append(t("config.default", name=cfg.default))

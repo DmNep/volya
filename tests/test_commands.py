@@ -2,7 +2,7 @@ import os
 import unittest
 from pathlib import Path
 
-from volya import commands, config
+from volya import __version__, commands, config
 from volya.cli import App
 from volya.commands import Quit
 
@@ -176,6 +176,16 @@ class DispatchTests(Base):
         self.assertEqual(app.agent.backend.model, "second-model")
         self.assertEqual(app.agent.price, (1.0, 2.0))
         self.assertEqual(len(app.agent.messages), 1)
+
+    def test_about_and_doctor_commands(self):
+        app = self.make_app()
+        commands.dispatch(app, "/about")
+        out = self.out.getvalue()
+        self.assertIn(f"[volya {__version__} |", out)
+        commands.dispatch(app, "/doctor")
+        out = self.out.getvalue()
+        self.assertIn("doctor:", out)
+        self.assertIn("конфиг:", out)
 
     def test_model_sets_model_id_on_current_backend(self):
         app = self.make_app()
