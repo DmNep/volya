@@ -209,6 +209,28 @@ class ReadMessageTests(unittest.TestCase):
         self.assertEqual(r.idles, [8])                 # таймаут дошёл до читалки только у первого приглашения
 
 
+class SubmittedTests(unittest.TestCase):
+    """Пустой Enter - не отправка: останавливать работу из-за него незачем."""
+
+    def test_text_then_enter_is_a_submission(self):
+        self.assertTrue(le.line_submitted([(0, "п"), (0, "р"), (0, "и"), (le.VK_RETURN, "\r")]))
+
+    def test_empty_enter_is_not(self):
+        self.assertFalse(le.line_submitted([(le.VK_RETURN, "\r")]))
+        self.assertFalse(le.line_submitted([(0, " "), (0, " "), (le.VK_RETURN, "\r")]))
+
+    def test_text_without_enter_is_not(self):
+        self.assertFalse(le.line_submitted([(0, "о"), (0, "й")]))
+
+    def test_backspace_can_erase_the_whole_line(self):
+        self.assertFalse(le.line_submitted([(0, "а"), (le.VK_BACK, ""), (le.VK_RETURN, "\r")]))
+        self.assertTrue(le.line_submitted([(0, "а"), (0, "б"), (le.VK_BACK, ""), (le.VK_RETURN, "\r")]))
+
+    def test_empty_line_then_a_real_one(self):
+        pairs = [(le.VK_RETURN, "\r"), (0, "x"), (le.VK_RETURN, "\r")]
+        self.assertTrue(le.line_submitted(pairs))
+
+
 class FakeCon:
     """Подставная консоль для Reader.read: отдаёт заранее заданные клавиши и помнит таймауты."""
 

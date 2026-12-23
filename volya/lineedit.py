@@ -333,6 +333,25 @@ def _printable(ch):
     return len(ch) > 0 and ch >= " " and ch != "\x7f"
 
 
+def line_submitted(pairs):
+    """Есть ли в потоке нажатий (vk, символ) набранный текст с Enter на конце.
+
+    Пустой Enter и одни пробелы не в счёт: это не отправленная реплика, и останавливать
+    работу из-за него незачем.
+    """
+    text = ""
+    for vk, ch in pairs:
+        if vk == VK_RETURN or ch in ("\r", "\n"):
+            if text.strip():
+                return True
+            text = ""
+        elif vk == VK_BACK:
+            text = text[:-1]
+        elif _printable(ch):
+            text += ch
+    return False
+
+
 def apply_key(ed, key, paste=False):
     """Применяет нажатие к редактору. Возвращает SUBMIT, EOF, HINT или None."""
     b, vk, ch = ed.buf, key.vk, key.ch
@@ -574,20 +593,18 @@ class ConsoleReader:
             return key
 
     def has_pending_enter(self):
-        """В очереди есть Enter: пользователь дописал реплику и отправил её."""
+        """В очереди набран текст и нажат Enter (пустой Enter не в счёт)."""
         if self._queue:
-            return any(k.vk == VK_RETURN or k.ch in ("\r", "\n") for k in self._queue)
+            return line_submitted((k.vk, k.ch) for k in self._queue)
         ct = self.ct
-        arr, n = (self.RECORD * 64)(), ct.c_ulong()
-        if not self.k32.PeekConsoleInputW(self.hin, arr, 64, ct.byref(n)):
+        cap = 512                              # очереди в 64 записи не хватает длинной строке
+        arr, n = (self.RECORD * cap)(), ct.c_ulong()
+        if not self.k32.PeekConsoleInputW(self.hin, arr, cap, ct.byref(n)):
             return False
-        for i in range(n.value):
-            ev = arr[i]
-            if ev.EventType != self.KEY_EVENT or not ev.Event.Key.bKeyDown:
-                continue
-            if ev.Event.Key.wVirtualKeyCode == VK_RETURN or ev.Event.Key.uChar in ("\r", "\n"):
-                return True
-        return False
+        pairs = [(arr[i].Event.Key.wVirtualKeyCode, arr[i].Event.Key.uChar)
+                 for i in range(min(n.value, cap))
+                 if arr[i].EventType == self.KEY_EVENT and arr[i].Event.Key.bKeyDown]
+        return line_submitted(pairs)
 
     def has_pending_keydown(self):
         """Есть ли в очереди нажатие, которое стоит считать вводом (модификаторы не в счёт)."""
@@ -756,7 +773,11 @@ class PosixReader:
         return bool(r) or bool(self._pending)
 
     def has_pending_enter(self):
-        """В строчном режиме ввод приходит только по Enter: есть байты - реплика отправлена."""
+        """В строчном режиме ввод приходит только по Enter: есть байты - реплика отправлена.
+
+        Пустую строку тут отличить нечем (байты не заглянуть, не прочитав) - на POSIX пустой
+        Enter тоже считается отправкой.
+        """
         return self.has_pending_keydown()
 
 
