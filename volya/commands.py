@@ -342,6 +342,55 @@ def _fork(app, args):
     app.console.line(t("session.forked", name=child.name, n=len(app.agent.messages)))
 
 
+def clipboard_image(png_bytes, tries=5):
+    """PNG-байты картинки из буфера обмена (CF_DIB) или None.
+
+    Win32 отдаёт CF_DIB: 40-байтовый заголовок BITMAPINFOHEADER, потом RGB снизу вверх,
+    строки выровнены по 4 байта. Разворачиваем вверх, отрезаем выравнивание, меняем BGR на RGB.
+    """
+    import ctypes
+    import time
+    u = ctypes.windll.user32
+    u.GetClipboardData.restype = ctypes.c_void_p
+    u.GetClipboardData.argtypes = [ctypes.c_uint]
+    opened = False
+    for attempt in range(max(1, tries)):
+        if u.OpenClipboard(None):
+            opened = True
+            break
+        time.sleep(0.05 * (attempt + 1))
+    if not opened:
+        return None
+    try:
+        h = u.GetClipboardData(8)                     # CF_DIB
+        if not h:
+            return None
+        hdr = ctypes.string_at(h, 40)
+        w, hgt = ctypes.c_int.from_buffer_copy(hdr, 4), ctypes.c_int.from_buffer_copy(hdr, 8)
+        if w.value <= 0 or w.value > 100_000 or hgt.value == 0 or abs(hgt.value) > 100_000:
+            return None
+        top_down = hgt.value < 0
+        height = abs(hgt.value)
+        stride = (w.value * 3 + 3) // 4 * 4
+        raw = ctypes.string_at(h, 40 + stride * height)
+        if len(raw) < 40 + stride * height:
+            return None
+        body = raw[40:]
+        rows = []
+        for y in range(height):
+            line = body[y * stride:y * stride + w.value * 3]
+            rows.append(line if top_down else bytes(reversed(line)))
+        if not top_down:
+            rows.reverse()                            # CF_DIB хранит строки снизу вверх
+        bgr = b"".join(rows)
+        rgb = bytes(v for px in range(w.value * height) for v in (bgr[px * 3 + 2], bgr[px * 3 + 1], bgr[px * 3]))
+        return png_bytes(rgb, w.value, height, w.value * 3)
+    except Exception:
+        return None
+    finally:
+        u.CloseClipboard()
+
+
 def copy_clipboard(text, tries=5):
     """Положить текст в буфер обмена. Windows: ctypes, без зависимостей. Иначе - False (не вышло).
 
@@ -396,6 +445,22 @@ def _copy(app, args):
         app.console.line(t("copy.done", n=len(text)))
     else:
         app.console.error(t("copy.failed"))
+
+
+@command("paste")
+def _paste(app, args):
+    """Картинка из буфера обмена: файл сохраняется, путь уходит со следующим сообщением (vision)."""
+    import time
+    from .images import png_bytes
+    img = clipboard_image(png_bytes) if os.name == "nt" else None
+    if not img:
+        app.console.error(t("paste.no_image"))
+        return
+    path = str(config.home() / ("clipboard-%d.png" % int(time.time())))
+    with open(path, "wb") as f:
+        f.write(img)
+    app.agent.pending_image = path
+    app.console.line(t("paste.saved", path=path))
 
 
 @command("undo")

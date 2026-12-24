@@ -250,6 +250,12 @@ class Agent:
             except ShadowError as e:
                 self.console.line(t("undo.turned_off", reason=e))
                 self.shadow = None
+        pending, self.pending_image = getattr(self, "pending_image", None), None
+        if pending and os.path.isfile(pending):
+            if len(text.strip()) < 20:            # сам по себе путь - не задача, это картинка
+                text = (text.strip() + " " if text.strip() else "") + 'смотри "' + pending + '"'
+            elif pending not in text:             # текст уже содержит путь - файл не потеряется
+                text += ' "' + pending + '"'
         self.messages.append({"role": "user", "content": text})
         self.save()                       # запрос попадает в журнал сразу, до обращения к модели
         if getattr(self.backend, "vision", False):

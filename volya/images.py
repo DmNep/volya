@@ -26,6 +26,28 @@ _MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
          "gif": "image/gif", "bmp": "image/bmp", "webp": "image/webp"}
 
 
+def png_bytes(pixels, w, h, stride):
+    """RGB-буфер из буфера обмена -> PNG-байты. zlib+struct, без Pillow.
+
+    pixels: stride*len(pixels)//stride байт, по 3 (R,G,B) на пиксель, сверху вниз.
+    """
+    import struct
+    import zlib
+    rows = []
+    for y in range(h):
+        row = pixels[y * stride:y * stride + w * 3]
+        rows.append(b"\x00" + bytes(v for px in range(w) for v in row[px * 3:px * 3 + 3]))
+    raw = b"".join(rows)
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)     # 8 бит, RGB
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
 def _paths(text):
     bare = _BARE_POSIX if os.name != "nt" else _BARE
     hits = [(m.start(), m.group(1)) for rx in (_QUOTED, bare) for m in rx.finditer(text)]

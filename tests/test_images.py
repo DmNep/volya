@@ -100,3 +100,56 @@ class RequestTests(Base):
     def be_openai(self):
         from volya.backends import OpenAIBackend
         return OpenAIBackend(self.srv.url + "/v1", "m")
+
+
+class PngEncoderTests(unittest.TestCase):
+    def test_png_bytes_writes_a_valid_png(self):
+        import struct
+        pixels = bytes([255, 0, 0, 0, 255, 0, 0, 0, 255])       # 3 пикселя в строку
+        data = images.png_bytes(pixels, 3, 1, 9)
+        self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+        w, h = struct.unpack(">II", data[16:24])
+        self.assertEqual((w, h), (3, 1))
+        self.assertIn(b"IEND", data)
+
+
+class PendingImageTests(Base):
+    def _agent_with_pending(self, png):
+        agent = self.openai_agent()
+        self.srv.replies.append(fs.openai_text("ок"))
+        agent.pending_image = png
+        return agent
+
+    def test_pending_image_joins_the_next_message_and_resets(self):
+        with tempfile.TemporaryDirectory() as d:
+            png = _png(d, "shot.png")
+            agent = self._agent_with_pending(png)
+            agent.ask("что тут?")
+            sent = self.srv.requests[0][1]["messages"][1]["content"]
+            self.assertTrue(sent.startswith("что тут?"))
+            self.assertIn(png, sent)
+            self.assertIsNone(getattr(agent, "pending_image", None))
+
+    def test_short_message_becomes_a_picture_task(self):
+        with tempfile.TemporaryDirectory() as d:
+            png = _png(d, "shot.png")
+            agent = self._agent_with_pending(png)
+            agent.ask("ок")
+            sent = self.srv.requests[0][1]["messages"][1]["content"]
+            self.assertIn(png, sent)
+            self.assertIn("смотри", sent)
+
+    def test_paste_command_saves_the_file_and_sets_pending(self):
+        from volya import commands, config
+        from volya.cli import App
+        app = App(config.load(), self.openai_agent(), self.console)
+        with tempfile.TemporaryDirectory() as d:
+            png = _png(d, "x.png", b"png-bytes")
+            orig = commands.clipboard_image
+            commands.clipboard_image = lambda fn, tries=5: fn(b"rgb", 1, 1, 3)
+            try:
+                commands.dispatch(app, "/paste")
+            finally:
+                commands.clipboard_image = orig
+            self.assertIn("clipboard-", self.out.getvalue())
+            self.assertTrue(os.path.isfile(app.agent.pending_image))
