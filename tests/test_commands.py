@@ -225,8 +225,35 @@ class DispatchTests(Base):
         self.addCleanup(os.chdir, old)
         commands.dispatch(app, f'/cwd "{self.tmp.name}"')
         self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(self.tmp.name))
-        commands.dispatch(app, "/cwd C:\\no\\such\\dir")
-        self.assertIn("[ошибка]", self.out.getvalue())
+
+    def test_cwd_creates_a_missing_folder(self):
+        app = self.make_app()
+        old = os.getcwd()
+        self.addCleanup(os.chdir, old)
+        target = os.path.join(self.tmp.name, "новый проект", "вложенная")
+        commands.dispatch(app, f'/cwd "{target}"')
+        self.assertTrue(os.path.isdir(target))
+        self.assertEqual(os.path.realpath(os.getcwd()), os.path.realpath(target))
+        self.assertIn("[папка создана:", self.out.getvalue())
+
+    def test_cwd_to_a_file_is_a_clear_error(self):
+        app = self.make_app()
+        path = os.path.join(self.tmp.name, "файл.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        commands.dispatch(app, f'/cwd "{path}"')
+        self.assertIn("это файл, а не папка", self.out.getvalue())
+        self.assertNotIn("WinError", self.out.getvalue())
+
+    def test_cwd_failure_is_a_clear_error(self):
+        app = self.make_app()
+        path = os.path.join(self.tmp.name, "файл.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        commands.dispatch(app, f'/cwd "{os.path.join(path, "внутри")}"')     # под файлом папку не создать
+        out = self.out.getvalue()
+        self.assertIn("[ошибка] не удалось перейти в", out)
+        self.assertNotIn("WinError", out)
 
 
 if __name__ == "__main__":

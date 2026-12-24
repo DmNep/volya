@@ -214,14 +214,27 @@ def _clear(app, args):
 
 @command("cwd")
 def _cwd(app, args):
-    if args:
-        try:
-            os.chdir(os.path.expanduser(args.strip('"')))
-        except OSError as e:
-            app.console.error(t("error", error=e))
+    c = app.console
+    target = args.strip().strip('"').strip() if args else ""
+    if target:
+        target = os.path.expandvars(os.path.expanduser(target))
+        if not os.path.exists(target):
+            try:                                   # папки нет - создать: /cwd в новую папку обычное дело
+                os.makedirs(target, exist_ok=True)
+            except OSError as e:
+                c.error(t("cwd.failed", path=target, error=getattr(e, "strerror", "") or e))
+                return
+            c.line(t("cwd.created", path=os.path.abspath(target)))
+        elif not os.path.isdir(target):
+            c.error(t("cwd.not_a_dir", path=target))
             return
-    app.console.line(os.getcwd())
-    if args:
+        try:
+            os.chdir(target)
+        except OSError as e:
+            c.error(t("cwd.failed", path=target, error=getattr(e, "strerror", "") or e))
+            return
+    c.line(os.getcwd())
+    if target:
         app.agent.follow_cwd()
 
 
